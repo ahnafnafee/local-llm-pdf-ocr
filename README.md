@@ -18,7 +18,7 @@ Connect any OpenAI-compatible vision server. Run it locally to keep documents on
 [![Stars](https://img.shields.io/github/stars/ahnafnafee/local-llm-pdf-ocr?style=flat-square&color=E0A43C)](https://github.com/ahnafnafee/local-llm-pdf-ocr/stargazers)
 [![Issues](https://img.shields.io/github/issues/ahnafnafee/local-llm-pdf-ocr?style=flat-square)](https://github.com/ahnafnafee/local-llm-pdf-ocr/issues)
 
-**[Features](#-features) · [Getting Started](#-getting-started) · [Usage](#-usage) · [Architecture](#-architecture) · [Performance](#-performance)**
+**[Features](#-features) · [Getting Started](#-getting-started) · [Usage](#-usage) · [Architecture](#-architecture) · [Benchmark](#-benchmark) · [Performance](#-performance)**
 
 </div>
 
@@ -39,6 +39,7 @@ Connect any OpenAI-compatible vision server. Run it locally to keep documents on
   - [Two pipeline paths](#two-pipeline-paths)
 - [📁 Project Structure](#-project-structure)
 - [🛠️ Tech Stack](#️-tech-stack)
+- [📊 Benchmark](#-benchmark)
 - [⚡ Performance](#-performance)
 - [🧪 Testing](#-testing)
 - [🤝 Contributing](#-contributing)
@@ -171,6 +172,23 @@ and `--alias lightonai/LightOnOCR-3-4B`. Otherwise OCR may arrive in the server'
 reasoning field with no normal content. A custom served name can select the same
 conventions with `--model-profile lightonocr-3`.
 
+#### Model profiles
+
+Each model has a profile in [`model_profiles.json`](src/pdf_ocr/core/model_profiles.json) that sets its prompt order, decoding, page image size and output conventions. The first profile whose pattern matches the served model ID applies; a model that matches none uses `generic`. Choose one explicitly for a custom alias with `--model-profile` or Advanced → Model preset.
+
+| Profile | Matches | Page image | Conventions |
+| --- | --- | --- | --- |
+| `lightonocr-3` (default) | `lightonocr-3` | 2048 px | Image first, native coordinates, LightOn grounding markers, greedy decoding |
+| `olmocr` | `olmocr` | 1024 px | The RL-trained olmOCR prompt with YAML front matter; mathematics retries on a square canvas |
+| `glm-ocr` | `glm-ocr` | 1024 px | Image first, greedy decoding with repetition penalty 1.1, as in the official GLM-OCR pipeline |
+| `paddleocr-vl` | `paddleocr-vl` | 1536 px | Image first, PaddleOCR-VL spotting tokens for grounding |
+| `oxr` | `oxr` | 1024 px | Image first, greedy decoding, as in the official OXR client |
+| `qwen3.5` | `qwen3.5` | 1024 px | Image first; grounded sampling as Qwen recommends |
+| `qwen3-vl` | `qwen3` | 1024 px | Prompted bbox JSON grounding; grounded sampling as Qwen recommends |
+| `generic` | anything else | 1024 px | General transcription prompt |
+
+Every profile converts LaTeX math and HTML table markup in the model's answer to plain text, because a searchable text layer must hold what a reader would type. Profiles can also set crop padding and the page and crop token and time limits; explicit CLI or web values always win.
+
 These are configurable connection settings, with no dependency on a particular server application. To use another endpoint or model, copy `.env.example` to `.env` and uncomment the relevant overrides. For example, a local Ollama configuration is:
 
 ```env
@@ -286,7 +304,7 @@ uv run local-llm-pdf-ocr input.pdf output_ocr.pdf
 | `--crop-timeout <sec>` / `--crop-max-tokens <int>` | Deadline and output-token cap for each crop/region LLM call (defaults: 60 s, 256). A region's total deadline is twice the crop timeout, including retries. |
 | `--api-base <url>`        | Override LLM API base URL                                             |
 | `--model <name>`          | Override LLM model name                                               |
-| `--model-profile <name>`  | Select native prompt/output conventions for a custom server alias: `auto`, `generic`, `olmocr`, `qwen3-vl`, `qwen3.5`, `lightonocr-3`, `paddleocr-vl`, or `oxr`. Also available under Advanced → Model preset. |
+| `--model-profile <name>`  | Select native prompt/output conventions for a custom server alias: `auto`, `generic`, `lightonocr-3`, `olmocr`, `glm-ocr`, `paddleocr-vl`, `oxr`, `qwen3.5`, or `qwen3-vl`. See [Model profiles](#model-profiles). Also available under Advanced → Model preset. |
 | `--no-verify-model`       | Skip checking the server's advertised model catalog. Use when the server lacks `/models` or does not advertise every usable model. |
 
 **Examples**:
@@ -376,6 +394,31 @@ local-llm-pdf-ocr/
 - **AI Integration** — OpenAI client (compatible with any local LLM server)
 - **CLI UI** — Rich (terminal formatting)
 - **Promo** — [Remotion](https://remotion.dev) (see [`promo/`](./promo))
+
+<div align="right"><sub><a href="#top">↑ back to top</a></sub></div>
+
+---
+
+## 📊 Benchmark
+
+Hybrid path, each model with its own profile, scored by [`scripts/confidence_eval.py`](scripts/confidence_eval.py) against the references in `tests/fixtures/` (December 2026). All but the digital reference were checked against their source pages. A document's score is the mean of text accuracy (1 - CER), bag-of-words F1 and the pass rate of its content checks; 1.0 is a perfect read. Punctuation is ignored when comparing text.
+
+| Model | Score | Digital | Form | Handwritten | Dense notebook | Lecture notes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **LightOnOCR-3-4B** (default) | **0.905** | 0.999 | 0.900 | 0.935 | 0.842 | 0.848 |
+| olmOCR-2-7B | 0.900 | 0.970 | 0.928 | 0.922 | 0.811 | 0.868 |
+| GLM-OCR | 0.884 | 0.971 | 0.919 | 0.860 | 0.853 | 0.818 |
+| PaddleOCR-VL-1.8 | 0.875 | 0.982 | 0.913 | 0.869 | 0.766 | 0.842 |
+| OXR | 0.855 | 0.971 | 0.824 | 0.841 | 0.805 | 0.833 |
+| OCRmyPDF (Tesseract), for comparison | 0.485 | 0.910 | 0.547 | 0.189 | 0.349 | 0.429 |
+
+Differences under about 0.01 are within run-to-run noise: the models sample, and Surya's boxes shift with the page image size. The remaining gaps on handwriting are the models' own misreads. The handwriting references are small (the one-page `handwritten.pdf` has 15 blocks), so treat per-document differences there as indicative.
+
+Reproduce a row with a running server:
+
+```bash
+uv run scripts/confidence_eval.py --path hybrid --hybrid-model lightonai/LightOnOCR-3-4B
+```
 
 <div align="right"><sub><a href="#top">↑ back to top</a></sub></div>
 

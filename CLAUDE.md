@@ -59,7 +59,7 @@ Fixture axis-order is auto-detected (`src/pdf_ocr/evaluation.py::_detect_bbox_ax
 
 ## Configuration
 
-The endpoint defaults to `http://localhost:1234/v1`; the model defaults to `allenai/olmocr-2-7b` for hybrid/text-only OCR and `qwen/qwen3-vl-8b` for grounded OCR. Override these through `.env`, environment variables, or CLI options `--api-base` / `--model` (explicit options take precedence). A configured `LLM_MODEL` applies to every mode. Any server exposing OpenAI-compatible vision chat completions can be used. `LLMConfig` in `inference.py` is the shared configuration source; `VisionClient` is the injectable transport contract for both OCR paths.
+The endpoint defaults to `http://localhost:1234/v1`; the model defaults to `lightonai/LightOnOCR-3-4B` for every mode (`DEFAULT_MODEL` in `inference.py`). Per-model conventions live in `src/pdf_ocr/core/model_profiles.json` (README: Model profiles). Override these through `.env`, environment variables, or CLI options `--api-base` / `--model` (explicit options take precedence). A configured `LLM_MODEL` applies to every mode. Any server exposing OpenAI-compatible vision chat completions can be used. `LLMConfig` in `inference.py` is the shared configuration source; `VisionClient` is the injectable transport contract for both OCR paths.
 
 ```
 # LLM_API_BASE=http://localhost:1234/v1  # optional endpoint override
