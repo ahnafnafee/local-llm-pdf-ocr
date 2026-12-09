@@ -94,9 +94,10 @@ Examples:
         help="Skip per-box crop re-OCR for low-confidence boxes (faster, less accurate on complex layouts)",
     )
     parser.add_argument(
-        "--max-image-dim", type=int, default=2048,
-        help="Longest-edge px cap for page images sent to the LLM (default: 2048). "
-             "Drop to ~640 for small local VLMs like GLM-OCR:1.1B that crash on larger inputs.",
+        "--max-image-dim", type=_positive(int), default=None,
+        help="Longest-edge px cap for page images sent to the LLM. Default: the model "
+             "profile's size (1024; 2048 for LightOnOCR-3), reduced to fit the context "
+             "window the server advertises. Set ~640 for small VLMs like GLM-OCR:1.1B.",
     )
     parser.add_argument(
         "--dense-threshold", type=int, default=60,
@@ -308,6 +309,7 @@ async def run(args: argparse.Namespace, console: Console) -> None:
         # Validate configuration and model availability before loading Surya.
         if args.verify_model:
             await backend.ensure_model_available()
+        args.max_image_dim = await backend.fit_image_dim(args.max_image_dim)
         pipeline = OCRPipeline(
             aligner=HybridAligner() if not (args.text_only or is_grounded) else None,
             ocr_processor=None if is_grounded else backend,

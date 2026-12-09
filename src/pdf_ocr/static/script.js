@@ -421,7 +421,7 @@ async function processOne(file) {
     formData.append('dpi', OPT_FIELDS.dpi.value || '200');
     formData.append('pages', OPT_FIELDS.pages.value.trim());
     formData.append('concurrency', OPT_FIELDS.concurrency.value || '0');
-    formData.append('max_image_dim', OPT_FIELDS.max_image_dim.value || '2048');
+    formData.append('max_image_dim', OPT_FIELDS.max_image_dim.value || '');
     for (const key of ['page_timeout', 'page_max_tokens', 'crop_timeout', 'crop_max_tokens']) {
         formData.append(key, OPT_FIELDS[key].value.trim());
     }
