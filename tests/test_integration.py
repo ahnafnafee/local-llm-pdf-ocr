@@ -248,7 +248,14 @@ def test_embedded_text_positionally_matches_aligned_boxes(
     """
     pdf_handler = PDFHandler()
     DPI = 200  # keep pipeline DPI and reconstruction DPI identical
-    boxes = _get_page_boxes(surya_aligner, pdf_handler, example_pdfs[name], dpi=DPI)
+    # An image-only copy: the writer keeps a page's own visible text and skips OCR boxes over it.
+    source = tmp_path / f"scan_{name}"
+    with fitz.open(example_pdfs[name]) as src, fitz.open() as scan:
+        for page in src:
+            new = scan.new_page(width=page.rect.width, height=page.rect.height)
+            new.insert_image(new.rect, pixmap=page.get_pixmap(dpi=DPI))
+        scan.save(source)
+    boxes = _get_page_boxes(surya_aligner, pdf_handler, source, dpi=DPI)
     if len(boxes) < 3:
         pytest.skip(f"{name}: need at least 3 boxes")
 
@@ -265,7 +272,7 @@ def test_embedded_text_positionally_matches_aligned_boxes(
         async def perform_ocr_on_crop(self, image_base64):
             return "REFINED"
 
-    input_pdf = str(example_pdfs[name])
+    input_pdf = str(source)
     output_pdf = str(tmp_path / f"posmatch_{name}")
 
     pipe = OCRPipeline(surya_aligner, _Stub(), pdf_handler)

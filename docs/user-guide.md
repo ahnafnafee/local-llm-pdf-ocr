@@ -295,7 +295,7 @@ graph TD
 
 6. **Grounded Path** *(opt-in alternative)* — A vision model returns text and boxes without DP alignment. LightOnOCR-3 also uses Surya line geometry to select and place recovery regions. Other grounded profiles do not require a detector. Malformed, truncated or severely incomplete responses are retried on smaller source regions within the page deadline. See [generation limits and recovery](inference.md#generation-limits-and-grounded-recovery).
 
-7. **Sandwich PDF** — The page is rasterized as a background image and invisible text is overlaid at the recognized positions. Table cells retain separate columns, and supported LaTeX expressions become searchable Unicode text. Font fallback preserves Greek letters and mathematical operators during PDF extraction.
+7. **Sandwich PDF**: each source page is copied unchanged, so its images are not re-encoded and vector text and line art stay sharp, and invisible text is overlaid at the recognized positions. An earlier invisible OCR layer is replaced, and a page's own visible text is kept instead of being duplicated by OCR. Image inputs become one page per frame. Table cells retain separate columns, and supported LaTeX expressions become searchable Unicode text. Font fallback preserves Greek letters and mathematical operators during PDF extraction.
 
 <div align="right"><sub><a href="#user-guide">↑ back to top</a></sub></div>
 

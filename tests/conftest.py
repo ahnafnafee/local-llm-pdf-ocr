@@ -14,6 +14,7 @@ import os
 import sys
 from pathlib import Path
 
+import fitz
 import pytest
 
 # Silence Surya's internal tqdm before any module loads it.
@@ -93,3 +94,15 @@ def stub_ocr():
 def make_stub_ocr():
     """Factory fixture for tests that need a customised stub."""
     return _StubOCR
+
+
+@pytest.fixture
+def scan_pdf(example_pdfs: dict[str, Path], tmp_path: Path) -> Path:
+    """digital.pdf's first page as an image-only page: a scan with no text of its own."""
+    path = tmp_path / "scan.pdf"
+    with fitz.open(example_pdfs["digital.pdf"]) as src, fitz.open() as out:
+        page = src[0]
+        new = out.new_page(width=page.rect.width, height=page.rect.height)
+        new.insert_image(new.rect, pixmap=page.get_pixmap(dpi=72))
+        out.save(path)
+    return path

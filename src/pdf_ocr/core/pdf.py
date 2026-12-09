@@ -10,6 +10,7 @@ a PDF wrap step first. AVIF support is provided natively by Pillow ≥
 
 import base64
 import io
+import logging
 from pathlib import Path
 
 import fitz  # PyMuPDF
@@ -40,6 +41,25 @@ def _insert_searchable_line(page, origin, text, fontsize, morph):
         writer = fitz.TextWriter(page.rect)
         writer.append(origin, text, font=fitz.Font("helv"), fontsize=fontsize)
         writer.write_text(page, render_mode=3, color=(0, 0, 0), morph=morph)
+
+
+def _save_searchable(doc, path) -> None:
+    """Save with embedded fonts cut to the glyphs the text layer uses."""
+    try:
+        doc.subset_fonts()  # a math fallback font is ~200 KB whole, a few KB subset
+    except Exception as exc:  # a full font is larger but still correct
+        logging.getLogger(__name__).warning("Font subsetting failed; saving full fonts: %s", exc)
+    doc.save(path, garbage=3, deflate=True)
+
+
+def _covered_fraction(rect_coords, rects, width, height) -> float:
+    """Share of a normalized box's area that the given page-space rects cover."""
+    nx0, ny0, nx1, ny1 = rect_coords
+    box = fitz.Rect(nx0 * width, ny0 * height, nx1 * width, ny1 * height)
+    if box.is_empty or not rects:
+        return 0.0
+    covered = sum(abs(box & r) for r in rects)  # shortcut: overlapping spans double-count; fine for a 50% gate
+    return min(1.0, covered / abs(box))
 
 
 class PDFHandler:
@@ -156,20 +176,24 @@ class PDFHandler:
         dpi: int = 200,
     ) -> None:
         """
-        Build a searchable "sandwich" PDF: rasterize each page as a background
-        image and overlay invisible text positioned to match the source layout.
+        Build a searchable PDF: copy each source page unchanged and overlay
+        invisible text positioned to match the source layout.
+
+        PDF pages keep their original content streams, so images are not
+        re-encoded and vector text and line art stay sharp. Any invisible
+        text already on a page (an earlier OCR layer) is removed first, and
+        OCR boxes that mostly cover visible text are skipped, so a page's own
+        text is never duplicated in the text layer.
 
         Accepts either a PDF or a raw image (JPEG/PNG/TIFF/BMP/WebP/AVIF)
-        as input. Image inputs are converted to a 1-page-per-frame PDF —
-        no rasterization-to-PDF-to-rasterization round trip required.
+        as input. Image inputs are converted to a 1-page-per-frame PDF.
 
         Args:
             input_pdf_path: Path to the source PDF or image file.
             output_pdf_path: Where to write the searchable PDF.
             pages_data: {page_num: [([nx0, ny0, nx1, ny1], text), ...]} with
-                normalized (0..1) box coordinates.
-            dpi: Rasterization DPI for PDF-sourced backgrounds (ignored for
-                image inputs — they're used at native resolution).
+                normalized (0..1) box coordinates of the displayed page.
+            dpi: Unused; kept for the shared output-writer signature.
         """
         if _is_image_path(input_pdf_path):
             self._embed_from_image_input(input_pdf_path, output_pdf_path, pages_data)
@@ -180,23 +204,41 @@ class PDFHandler:
 
         try:
             for page_num in range(len(doc)):
-                old_page = doc[page_num]
-                width = old_page.rect.width
-                height = old_page.rect.height
-
-                pix = old_page.get_pixmap(dpi=dpi)
-                img_data = pix.tobytes("jpg", jpg_quality=80)
-
-                new_page = new_doc.new_page(width=width, height=height)
-                new_page.insert_image(new_page.rect, stream=img_data)
+                new_doc.insert_pdf(doc, from_page=page_num, to_page=page_num)
+                page = new_doc[-1]
+                # Bake rotation into the content so drawing coordinates match the displayed page.
+                if page.rotation:
+                    page.remove_rotation()
+                width, height = page.rect.width, page.rect.height
+                visible = self._replace_invisible_text(page)
 
                 for rect_coords, text in pages_data.get(page_num, []):
-                    self._draw_invisible_text(new_page, rect_coords, text, width, height)
+                    if _covered_fraction(rect_coords, visible, width, height) < 0.5:
+                        self._draw_invisible_text(page, rect_coords, text, width, height)
 
-            new_doc.save(output_pdf_path)
+            _save_searchable(new_doc, output_pdf_path)
         finally:
             new_doc.close()
             doc.close()
+
+    @staticmethod
+    def _replace_invisible_text(page) -> list:
+        """Remove the page's invisible text spans; return the visible spans' rects."""
+        visible, hidden = [], []
+        for span in page.get_texttrace():
+            rect = fitz.Rect(span["bbox"])
+            if rect.is_empty:
+                continue
+            (hidden if span["type"] == 3 else visible).append(rect)
+        if hidden:
+            for rect in hidden:
+                page.add_redact_annot(rect)
+            page.apply_redactions(
+                images=fitz.PDF_REDACT_IMAGE_NONE,
+                graphics=fitz.PDF_REDACT_LINE_ART_NONE,
+                text=fitz.PDF_REDACT_TEXT_REMOVE,
+            )
+        return visible
 
     def _embed_from_image_input(
         self,
@@ -226,7 +268,7 @@ class PDFHandler:
                         self._draw_invisible_text(
                             new_page, rect_coords, text, width, height
                         )
-            new_doc.save(output_pdf_path)
+            _save_searchable(new_doc, output_pdf_path)
         finally:
             new_doc.close()
 
