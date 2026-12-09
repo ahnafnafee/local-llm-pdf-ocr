@@ -85,6 +85,20 @@ def _clamp_int(value: int, lo: int, hi: int, default: int) -> int:
     return max(lo, min(hi, v))
 
 
+def _parse_limit(raw: str, name: str, cast, hi):
+    """`""` → None (built-in default); otherwise a positive number capped at `hi`."""
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    try:
+        v = cast(raw)
+    except ValueError:
+        raise _OptionError(f"{name} must be a positive {cast.__name__}; got {raw!r}")
+    if v <= 0:
+        raise _OptionError(f"{name} must be greater than 0; got {raw!r}")
+    return min(hi, v)
+
+
 def _parse_min_confidence(raw: str):
     """`""` → None (keep all boxes); otherwise a float clamped to 0..1."""
     raw = (raw or "").strip()
@@ -213,6 +227,10 @@ async def process_pdf(
     html_hover_text: bool = Form(False),
     verify_model: bool = Form(True),
     text_only: bool = Form(False),
+    page_timeout: str = Form(""),
+    page_max_tokens: str = Form(""),
+    crop_timeout: str = Form(""),
+    crop_max_tokens: str = Form(""),
 ):
     """OCR an uploaded file with the full CLI option surface.
 
@@ -264,6 +282,10 @@ async def process_pdf(
             return JSONResponse(status_code=400, content={"error": str(exc)})
     try:
         min_conf = _parse_min_confidence(min_box_confidence)
+        page_timeout_arg = _parse_limit(page_timeout, "page_timeout", float, 3600.0)
+        page_max_tokens_arg = _parse_limit(page_max_tokens, "page_max_tokens", int, 65536)
+        crop_timeout_arg = _parse_limit(crop_timeout, "crop_timeout", float, 3600.0)
+        crop_max_tokens_arg = _parse_limit(crop_max_tokens, "crop_max_tokens", int, 8192)
     except _OptionError as e:
         return JSONResponse(status_code=400, content={"error": str(e)})
 
@@ -317,9 +339,13 @@ async def process_pdf(
                 api_base=api_base_arg, model=model_arg, max_image_dim=max_image_dim,
                 dpi=dpi, concurrency=concurrency, api_key=api_key_arg,
                 **({"profile": model_profile} if model_profile else {}),
+                **({"timeout_s": page_timeout_arg} if page_timeout_arg else {}),
+                **({"max_tokens": page_max_tokens_arg} if page_max_tokens_arg else {}),
             )
         else:
             backend = OCRProcessor(api_base=api_base_arg, model=model_arg, api_key=api_key_arg,
+                                   page_timeout_s=page_timeout_arg, page_max_tokens=page_max_tokens_arg,
+                                   crop_timeout_s=crop_timeout_arg, crop_max_tokens=crop_max_tokens_arg,
                                    **({"profile": model_profile} if model_profile else {}))
 
         # Fail fast on model mismatch (issue #7). The client can opt out per

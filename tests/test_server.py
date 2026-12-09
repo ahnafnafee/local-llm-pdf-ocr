@@ -315,6 +315,15 @@ class TestProcessOptions:
         assert resp.status_code == 400
         assert "min_box_confidence" in resp.json().get("error", "")
 
+    @pytest.mark.parametrize("field, value", [
+        ("page_timeout", "-1"), ("page_max_tokens", "0"),
+        ("crop_timeout", "slow"), ("crop_max_tokens", "1.5"),
+    ])
+    def test_bad_llm_limit_400(self, client, field, value):
+        resp = _post(client, **{field: value})
+        assert resp.status_code == 400
+        assert field in resp.json().get("error", "")
+
     def test_image_input_accepted(self, client):
         # A .png upload must not 400 on an unexpected suffix, and the
         # temp file keeps its extension so PDFHandler routes it as an image.
@@ -430,6 +439,34 @@ class TestOptionForwarding:
         assert run["text_only"] is False
         # per-request model override reached the OCRProcessor
         assert calls["init"]["ocr_processor"].model == "my-model"
+
+    def test_hybrid_forwards_llm_limits(self, recorder):
+        client, calls = recorder
+        resp = _post(client, engine="hybrid", page_timeout="600", page_max_tokens="99999",
+                     crop_timeout="120.5", crop_max_tokens="512")
+        assert resp.status_code == 200, resp.text
+        ocr = calls["init"]["ocr_processor"]
+        assert ocr.PAGE_TIMEOUT_S == 600.0
+        assert ocr.PAGE_MAX_TOKENS == 65536  # clamped to the server cap
+        assert ocr.CROP_TIMEOUT_S == 120.5
+        assert ocr.CROP_MAX_TOKENS == 512
+
+    def test_blank_llm_limits_keep_defaults(self, recorder):
+        from pdf_ocr.core.ocr import OCRProcessor
+
+        client, calls = recorder
+        resp = _post(client, engine="hybrid", page_timeout="", crop_max_tokens="")
+        assert resp.status_code == 200, resp.text
+        ocr = calls["init"]["ocr_processor"]
+        assert ocr.PAGE_TIMEOUT_S == OCRProcessor.PAGE_TIMEOUT_S
+        assert ocr.CROP_MAX_TOKENS == OCRProcessor.CROP_MAX_TOKENS
+
+    def test_grounded_forwards_page_limits(self, recorder):
+        client, calls = recorder
+        resp = _post(client, engine="grounded", page_timeout="900", page_max_tokens="4096")
+        assert resp.status_code == 200, resp.text
+        backend = calls["init"]["grounded_backend"]
+        assert backend.timeout_s == 900.0 and backend.max_tokens == 4096
 
     def test_text_engine_sets_text_only(self, recorder):
         client, calls = recorder

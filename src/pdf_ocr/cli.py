@@ -24,6 +24,20 @@ from rich.progress import (
 )
 
 
+def _positive(cast):
+    """argparse type: a number of type ``cast`` that is greater than zero."""
+    def parse(raw: str):
+        try:
+            value = cast(raw)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"expected a {cast.__name__}, got {raw!r}")
+        if value <= 0:
+            raise argparse.ArgumentTypeError(f"must be greater than 0, got {raw!r}")
+        return value
+    parse.__name__ = cast.__name__
+    return parse
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="OCR with Local LLM - turn scanned PDFs or raw images into searchable PDFs.",
@@ -188,6 +202,16 @@ Examples:
              "Selection and search behave the same with or without the "
              "flag.",
     )
+    for flag, cast, default, what in (
+        ("--page-timeout", float, 240, "Seconds allowed per full-page LLM call (grounded: per page, including recovery)"),
+        ("--page-max-tokens", int, 6144, "Output token cap per full-page LLM call"),
+        ("--crop-timeout", float, 60, "Seconds allowed per crop/region LLM call"),
+        ("--crop-max-tokens", int, 256, "Output token cap per crop/region LLM call"),
+    ):
+        parser.add_argument(
+            flag, type=_positive(cast), default=None, metavar=cast.__name__.upper(),
+            help=f"{what} (default: {default}). Raise the timeouts on slow GPUs.",
+        )
     parser.add_argument("--api-base", help="OpenAI-compatible API base URL (or set LLM_API_BASE)")
     parser.add_argument("--model", help="Vision model ID served by the endpoint (or set LLM_MODEL)")
     parser.add_argument(
@@ -271,9 +295,13 @@ async def run(args: argparse.Namespace, console: Console) -> None:
             max_image_dim=args.max_image_dim, dpi=args.dpi,
             concurrency=args.concurrency,
             **({"profile": args.model_profile} if args.model_profile else {}),
+            **({"timeout_s": args.page_timeout} if args.page_timeout else {}),
+            **({"max_tokens": args.page_max_tokens} if args.page_max_tokens else {}),
         )
     else:
         backend = OCRProcessor(api_base=args.api_base, model=args.model,
+                               page_timeout_s=args.page_timeout, page_max_tokens=args.page_max_tokens,
+                               crop_timeout_s=args.crop_timeout, crop_max_tokens=args.crop_max_tokens,
                                **({"profile": args.model_profile} if args.model_profile else {}))
 
     try:

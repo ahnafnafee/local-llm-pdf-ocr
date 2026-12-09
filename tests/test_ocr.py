@@ -42,6 +42,28 @@ async def test_body_text_does_not_set_a_layout_hint():
     assert not (await processor.perform_ocr("image")).requires_region_ocr
 
 
+async def test_configured_limits_reach_page_and_crop_calls():
+    from unittest.mock import AsyncMock
+
+    complete = AsyncMock(return_value="text")
+    processor = OCRProcessor(model="vision", client=SimpleNamespace(complete=complete),
+                             page_timeout_s=600, page_max_tokens=8192,
+                             crop_timeout_s=120, crop_max_tokens=512)
+    await processor.perform_ocr("image")
+    await processor.perform_ocr_on_crop("image")
+    (page, crop) = [call.kwargs for call in complete.await_args_list]
+    assert (page["timeout"], page["max_tokens"]) == (600, 8192)
+    assert (crop["timeout"], crop["max_tokens"]) == (120, 512)
+    # Overrides stay on the instance; the class defaults are untouched.
+    assert OCRProcessor(model="vision", client=SimpleNamespace()).CROP_TIMEOUT_S == 60.0
+
+
+@pytest.mark.parametrize("kwarg", ["page_timeout_s", "page_max_tokens", "crop_timeout_s", "crop_max_tokens"])
+def test_non_positive_limits_are_rejected(kwarg):
+    with pytest.raises(ValueError, match=kwarg):
+        OCRProcessor(model="vision", client=SimpleNamespace(), **{kwarg: 0})
+
+
 async def test_crop_retry_discards_repeatedly_truncated_text():
     from unittest.mock import AsyncMock
     from pdf_ocr.inference import IncompleteCompletionError

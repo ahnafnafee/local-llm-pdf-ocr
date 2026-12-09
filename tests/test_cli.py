@@ -246,3 +246,25 @@ class TestQuadFidelityFlags:
 
     def test_html_hover_text_opt_in(self):
         assert self._parse("--html-hover-text").html_hover_text is True
+
+
+class TestLLMLimitFlags:
+    def _parse(self, *argv: str):
+        return build_parser().parse_args(["input.pdf", *argv])
+
+    def test_limits_default_to_none(self):
+        ns = self._parse()
+        assert (ns.page_timeout, ns.page_max_tokens, ns.crop_timeout, ns.crop_max_tokens) == (None,) * 4
+
+    def test_limits_parse(self):
+        ns = self._parse("--page-timeout", "600", "--page-max-tokens", "8192",
+                         "--crop-timeout", "90.5", "--crop-max-tokens", "512")
+        assert (ns.page_timeout, ns.page_max_tokens, ns.crop_timeout, ns.crop_max_tokens) == (600.0, 8192, 90.5, 512)
+
+    @pytest.mark.parametrize("argv", [
+        ("--page-timeout", "0"), ("--crop-timeout", "-5"),
+        ("--page-max-tokens", "1.5"), ("--crop-max-tokens", "-1"),
+    ])
+    def test_invalid_limits_rejected(self, argv):
+        with pytest.raises(SystemExit):
+            self._parse(*argv)

@@ -170,6 +170,34 @@
                                 </div>
                             </div>
 
+                            <!-- LLM limits -->
+                            <div class="opt-group" data-engine="all">
+                                <span class="micro-label opt-group-title">LLM limits</span>
+                                <div class="opt-grid">
+                                    <div class="opt">
+                                        <label class="micro-label" for="opt-page-timeout">Page timeout (s)</label>
+                                        <input type="number" id="opt-page-timeout" value="" placeholder="240" min="1" max="3600" />
+                                        <span class="opt-hint">per page call · raise on slow GPUs</span>
+                                    </div>
+                                    <div class="opt">
+                                        <label class="micro-label" for="opt-page-max-tokens">Page max tokens</label>
+                                        <input type="number" id="opt-page-max-tokens" value="" placeholder="6144" min="1" max="65536" />
+                                        <span class="opt-hint">output cap per page call</span>
+                                    </div>
+                                    <div class="opt">
+                                        <label class="micro-label" for="opt-crop-timeout">Crop timeout (s)</label>
+                                        <input type="number" id="opt-crop-timeout" value="" placeholder="60" min="1" max="3600" />
+                                        <span class="opt-hint">per region call · raise on slow GPUs</span>
+                                    </div>
+                                    <div class="opt">
+                                        <label class="micro-label" for="opt-crop-max-tokens">Crop max tokens</label>
+                                        <input type="number" id="opt-crop-max-tokens" value="" placeholder="256" min="1" max="8192" />
+                                        <span class="opt-hint">output cap per region call</span>
+                                    </div>
+                                </div>
+                                <span class="opt-hint">Blank keeps the built-in default.</span>
+                            </div>
+
                             <!-- Hybrid tuning -->
                             <div class="opt-group" data-engine="hybrid">
                                 <span class="micro-label opt-group-title">Hybrid tuning</span>

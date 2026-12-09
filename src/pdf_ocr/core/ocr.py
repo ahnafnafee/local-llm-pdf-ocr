@@ -122,11 +122,22 @@ class OCRProcessor:
         page_prompt: str | None = None,
         crop_prompt: str | None = None,
         profile: str | None = None,
+        page_timeout_s: float | None = None,
+        page_max_tokens: int | None = None,
+        crop_timeout_s: float | None = None,
+        crop_max_tokens: int | None = None,
     ):
         config = LLMConfig.from_env(
             api_base=api_base, model=model, api_key=api_key,
             require_endpoint=client is None,
         )
+        # None keeps the class default; slow hardware needs longer deadlines.
+        for name, value in (("PAGE_TIMEOUT_S", page_timeout_s), ("PAGE_MAX_TOKENS", page_max_tokens),
+                            ("CROP_TIMEOUT_S", crop_timeout_s), ("CROP_MAX_TOKENS", crop_max_tokens)):
+            if value is not None:
+                if value <= 0:
+                    raise ValueError(f"{name.lower()} must be positive; got {value!r}")
+                setattr(self, name, value)
         self.api_base = config.api_base
         self.model = config.model
         self.profile = resolve_profile(self.model, profile)

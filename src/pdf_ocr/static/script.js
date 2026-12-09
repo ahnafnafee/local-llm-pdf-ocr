@@ -141,6 +141,10 @@ const OPT_FIELDS = {
     pages: document.getElementById('opt-pages'),
     concurrency: document.getElementById('opt-concurrency'),
     max_image_dim: document.getElementById('opt-max-dim'),
+    page_timeout: document.getElementById('opt-page-timeout'),
+    page_max_tokens: document.getElementById('opt-page-max-tokens'),
+    crop_timeout: document.getElementById('opt-crop-timeout'),
+    crop_max_tokens: document.getElementById('opt-crop-max-tokens'),
     verify_model: document.getElementById('opt-verify'),
     refine: document.getElementById('opt-refine'),
     dense_mode: document.getElementById('opt-dense-mode'),
@@ -418,6 +422,9 @@ async function processOne(file) {
     formData.append('pages', OPT_FIELDS.pages.value.trim());
     formData.append('concurrency', OPT_FIELDS.concurrency.value || '0');
     formData.append('max_image_dim', OPT_FIELDS.max_image_dim.value || '2048');
+    for (const key of ['page_timeout', 'page_max_tokens', 'crop_timeout', 'crop_max_tokens']) {
+        formData.append(key, OPT_FIELDS[key].value.trim());
+    }
     formData.append('refine', OPT_FIELDS.refine.checked ? 'true' : 'false');
     formData.append('dense_mode', OPT_FIELDS.dense_mode.value);
     formData.append('dense_threshold', OPT_FIELDS.dense_threshold.value || '60');
