@@ -139,8 +139,8 @@ jobs:
           wheel="dist/local_llm_pdf_ocr-$VERSION-py3-none-any.whl"
           test -f "$wheel"
           uv tool install --overrides dist/overrides.txt "local-llm-pdf-ocr[web] @ $(uv run --no-project python -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve().as_uri())' "$wheel")"
-          local-llm-pdf-ocr --help > /dev/null
           local-llm-pdf-ocr-server --help > /dev/null
+          uv run --no-project python scripts/cli_smoke.py local-llm-pdf-ocr
 
       - name: Upload the distribution
         if: matrix.os == 'ubuntu-24.04'
