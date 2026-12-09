@@ -285,6 +285,17 @@ class TestModelsEndpoint:
         assert "connection refused" not in resp.text
         assert body["endpoint"] == "http://localhost:9/v1"
 
+    @pytest.mark.parametrize("api_base, logged", [
+        ("http://user:secret@llm.test:8080/v1?key=secret#secret", "http://llm.test:8080/v1"),
+        ("http://[::1", "<invalid endpoint>"),
+    ])
+    def test_failure_log_omits_endpoint_secrets(self, client, caplog, api_base, logged):
+        with caplog.at_level("WARNING", logger="pdf_ocr.server"):
+            resp = client.get("/models", params={"api_base": api_base})
+        assert resp.status_code == 200, resp.text
+        assert logged in caplog.text
+        assert "secret" not in caplog.text
+
 
 class TestProcessOptions:
     def test_invalid_model_profile_400(self, client):

@@ -16,6 +16,7 @@ import shutil
 import tempfile
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import FastAPI, File, Form, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
@@ -84,6 +85,15 @@ def _text_path(job_id: str) -> str | None:
     if not _JOB_ID.fullmatch(job_id):
         return None
     return os.path.join(tempfile.gettempdir(), f"text_{job_id}.json")
+
+
+def _loggable_endpoint(base: str) -> str:
+    """`base` without user info, query or fragment, which can carry secrets."""
+    try:
+        url = urlsplit(base)
+    except ValueError:
+        return "<invalid endpoint>"
+    return urlunsplit((url.scheme, url.netloc.rpartition("@")[2], url.path, "", ""))
 
 
 class _OptionError(ValueError):
@@ -191,7 +201,7 @@ async def list_models(api_base: str = ""):
         return {"endpoint": config.api_base, "default": default_model, "models": models}
     except Exception:
         # Upstream error text can describe hosts the caller probed; keep it in the log.
-        logger.warning("model listing failed for %s", base, exc_info=True)
+        logger.warning("model listing failed for %s", _loggable_endpoint(base), exc_info=True)
         return {"endpoint": base, "default": default_model, "models": [],
                 "error": "Could not list models from this endpoint"}
 
