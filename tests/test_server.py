@@ -288,12 +288,30 @@ class TestModelsEndpoint:
     @pytest.mark.parametrize("api_base, logged", [
         ("http://user:secret@llm.test:8080/v1?key=secret#secret", "http://llm.test:8080/v1"),
         ("http://[::1", "<invalid endpoint>"),
+        # urlsplit's NFKC check raises with the whole netloc, password included.
+        ("http://user:secret@host℀/v1", "ValueError"),
     ])
     def test_failure_log_omits_endpoint_secrets(self, client, caplog, api_base, logged):
         with caplog.at_level("WARNING", logger="pdf_ocr.server"):
             resp = client.get("/models", params={"api_base": api_base})
         assert resp.status_code == 200, resp.text
         assert logged in caplog.text
+        assert "secret" not in caplog.text
+
+    def test_failure_log_omits_upstream_exception_text(self, client, caplog, monkeypatch):
+        from pdf_ocr.inference import OpenAICompatibleClient
+
+        async def leaky(self):
+            try:
+                raise OSError("inner token=secret")
+            except OSError as inner:
+                raise RuntimeError("401 for key secret") from inner
+
+        monkeypatch.setattr(OpenAICompatibleClient, "list_models", leaky)
+        with caplog.at_level("WARNING", logger="pdf_ocr.server"):
+            resp = client.get("/models", params={"api_base": "http://llm.test/v1"})
+        assert resp.status_code == 200, resp.text
+        assert "RuntimeError" in caplog.text
         assert "secret" not in caplog.text
 
 

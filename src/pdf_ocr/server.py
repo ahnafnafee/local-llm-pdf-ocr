@@ -199,9 +199,9 @@ async def list_models(api_base: str = ""):
         async with OpenAICompatibleClient(config) as client:
             models = await client.list_models()
         return {"endpoint": config.api_base, "default": default_model, "models": models}
-    except Exception:
-        # Upstream error text can describe hosts the caller probed; keep it in the log.
-        logger.warning("model listing failed for %s", _loggable_endpoint(base), exc_info=True)
+    except Exception as exc:
+        # Exception text and tracebacks can echo caller-supplied credentials; log the type only.
+        logger.warning("model listing failed for %s: %s", _loggable_endpoint(base), type(exc).__name__)
         return {"endpoint": base, "default": default_model, "models": [],
                 "error": "Could not list models from this endpoint"}
 
