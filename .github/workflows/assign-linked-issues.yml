@@ -140,7 +140,12 @@ jobs:
                 }
               }
 
-              for (const issue_number of issueNumbers) {
+              // Bound the per-PR API calls; a PR over the cap still gets its first links.
+              const MAX_LINKED_ISSUES = 20
+              if (issueNumbers.size > MAX_LINKED_ISSUES) {
+                core.warning(`#${number} links ${issueNumbers.size} issues; checking only the first ${MAX_LINKED_ISSUES}.`)
+              }
+              for (const issue_number of [...issueNumbers].slice(0, MAX_LINKED_ISSUES)) {
                 const params = { owner, repo, issue_number }
                 let issue
                 try {
