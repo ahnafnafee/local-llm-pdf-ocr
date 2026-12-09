@@ -7,8 +7,16 @@ over (LLM lines, detected boxes). Skipping Surya's recognition step is
 ~10-21x faster; the LLM supplies the text quality.
 """
 
+import base64
+import hashlib
 import io
+import json
 import logging
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import urlsplit
+
+import requests
 
 from pdf_ocr.utils import tqdm_patch
 
@@ -56,8 +64,39 @@ class HybridAligner:
     attached to the nearest matched box so no text is lost.
     """
 
-    def __init__(self):
-        self.detection_predictor = DetectionPredictor()
+    def __init__(self, cache_dir: str | Path | None = None, *,
+                 detect_url: str | None = None, api_key: str | None = None):
+        # Detections depend only on the page image, so repeated runs over the
+        # same pages (evaluation sweeps) can reuse them without loading Surya.
+        self.cache_dir = Path(cache_dir) if cache_dir else None
+        self._predictor = None
+        # A remote Surya service (POST {"items": [base64 image]}) replaces the local model.
+        self.detect_url = detect_url
+        self.api_key = api_key
+        self._check_key_transport()
+
+    def _check_key_transport(self) -> None:
+        """Refuse to send the detector key where plain HTTP could expose it.
+
+        Plain HTTP is allowed only to loopback and Tailscale (``.ts.net``)
+        hosts, and only when no proxy applies to the URL: a proxy would
+        receive the bearer header in plaintext instead of the tunnel.
+        """
+        if not (self.api_key and self.detect_url):
+            return
+        url = urlsplit(self.detect_url)
+        if url.scheme == "https":
+            return
+        host = url.hostname or ""
+        direct = host in ("localhost", "127.0.0.1", "::1") or host.endswith(".ts.net")
+        if not direct or requests.utils.get_environ_proxies(self.detect_url):
+            raise ValueError("Sending a Surya API key requires an https:// detect URL")
+
+    @property
+    def detection_predictor(self):
+        if self._predictor is None:
+            self._predictor = DetectionPredictor()
+        return self._predictor
 
     def get_detected_boxes_batch(self, images_bytes_list: list[bytes]) -> list[list[BBox]]:
         """
@@ -66,10 +105,49 @@ class HybridAligner:
         """
         if not images_bytes_list:
             return []
+        if self.cache_dir is None:
+            return self._detect(images_bytes_list)
+        paths = [self.cache_dir / f"{hashlib.sha256(b).hexdigest()}.json" for b in images_bytes_list]
+        missing = [i for i, path in enumerate(paths) if not path.exists()]
+        if missing:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            for i, boxes in zip(missing, self._detect([images_bytes_list[i] for i in missing])):
+                paths[i].write_text(json.dumps([
+                    {"aabb": list(b), "quad": b.quad, "angle": b.angle, "confidence": b.confidence}
+                    for b in boxes
+                ]), encoding="utf-8")
+        return [
+            [OrientedBox(d["aabb"], quad=d["quad"], angle=d["angle"], confidence=d["confidence"])
+             for d in json.loads(path.read_text(encoding="utf-8"))]
+            for path in paths
+        ]
 
+    def _detect_remote(self, images_bytes_list: list[bytes]) -> list:
+        self._check_key_transport()  # proxy settings can change after construction
+        response = requests.post(
+            self.detect_url,
+            json={"items": [base64.b64encode(b).decode() for b in images_bytes_list]},
+            headers={"Authorization": f"Bearer {self.api_key}"} if self.api_key else {},
+            timeout=300,
+        )
+        response.raise_for_status()
+        results = response.json()["results"]
+        if len(results) != len(images_bytes_list):
+            raise RuntimeError(f"Surya service returned {len(results)} results for {len(images_bytes_list)} images")
+        # Same shape as Surya's own predictions: pixel polygon plus its envelope.
+        return [SimpleNamespace(bboxes=[
+            SimpleNamespace(
+                polygon=box["polygon"], confidence=box.get("confidence"),
+                bbox=[min(x for x, _ in box["polygon"]), min(y for _, y in box["polygon"]),
+                      max(x for x, _ in box["polygon"]), max(y for _, y in box["polygon"])],
+            ) for box in result.get("bboxes") or []
+        ]) for result in results]
+
+    def _detect(self, images_bytes_list: list[bytes]) -> list[list[BBox]]:
         images = [Image.open(io.BytesIO(b)).convert("RGB") for b in images_bytes_list]
         sizes = [img.size for img in images]
-        predictions = self.detection_predictor(images)
+        predictions = (self._detect_remote(images_bytes_list) if self.detect_url
+                       else self.detection_predictor(images))
 
         all_boxes: list[list[BBox]] = []
         for (img_w, img_h), pred in zip(sizes, predictions):

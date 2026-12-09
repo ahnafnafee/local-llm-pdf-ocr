@@ -15,6 +15,15 @@ import pytest
 from pdf_ocr.cli import build_parser, format_duration, resolve_output_path
 
 
+@pytest.fixture(autouse=True)
+def _no_model_catalog_lookup(monkeypatch):
+    """Offline tests must not query a real endpoint for its context window."""
+    from unittest.mock import AsyncMock
+    from pdf_ocr.inference import OpenAICompatibleClient
+
+    monkeypatch.setattr(OpenAICompatibleClient, "context_window", AsyncMock(return_value=None))
+
+
 def test_grounded_empty_output_exits_with_actionable_error(monkeypatch, capsys, tmp_path):
     from unittest.mock import AsyncMock
 
@@ -246,3 +255,89 @@ class TestQuadFidelityFlags:
 
     def test_html_hover_text_opt_in(self):
         assert self._parse("--html-hover-text").html_hover_text is True
+
+
+class TestLLMLimitFlags:
+    def _parse(self, *argv: str):
+        return build_parser().parse_args(["input.pdf", *argv])
+
+    def test_limits_default_to_none(self):
+        ns = self._parse()
+        assert (ns.page_timeout, ns.page_max_tokens, ns.crop_timeout, ns.crop_max_tokens) == (None,) * 4
+
+    def test_limits_parse(self):
+        ns = self._parse("--page-timeout", "600", "--page-max-tokens", "8192",
+                         "--crop-timeout", "90.5", "--crop-max-tokens", "512")
+        assert (ns.page_timeout, ns.page_max_tokens, ns.crop_timeout, ns.crop_max_tokens) == (600.0, 8192, 90.5, 512)
+
+    @pytest.mark.parametrize("argv", [
+        ("--page-timeout", "0"), ("--crop-timeout", "-5"),
+        ("--page-max-tokens", "1.5"), ("--crop-max-tokens", "-1"),
+        ("--page-timeout", "nan"), ("--crop-timeout", "inf"),
+    ])
+    def test_invalid_limits_rejected(self, argv):
+        with pytest.raises(SystemExit):
+            self._parse(*argv)
+
+
+class TestMaxImageDimFlag:
+    def test_default_is_auto(self):
+        assert build_parser().parse_args(["input.pdf"]).max_image_dim is None
+
+    def test_explicit_value_and_rejects_nonpositive(self):
+        assert build_parser().parse_args(["input.pdf", "--max-image-dim", "640"]).max_image_dim == 640
+        with pytest.raises(SystemExit):
+            build_parser().parse_args(["input.pdf", "--max-image-dim", "0"])
+
+
+def test_serve_starts_the_dashboard_and_opens_a_browser(monkeypatch, tmp_path):
+    import uvicorn
+    import pdf_ocr.server as server_mod
+    from pdf_ocr import cli
+
+    monkeypatch.chdir(tmp_path)
+    runs, opened = [], []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: runs.append(kw))
+    monkeypatch.setattr(server_mod, "_open_browser_when_ready", lambda url, host, port: opened.append((url, host, port)))
+
+    cli.main(["serve", "--port", "8123"])
+    assert runs[-1]["port"] == 8123 and runs[-1]["host"] == "127.0.0.1"
+    assert opened == [("http://localhost:8123", "127.0.0.1", 8123)]
+
+    cli.main(["serve", "--no-open", "--host", "0.0.0.0"])
+    assert runs[-1]["host"] == "0.0.0.0" and len(opened) == 1
+
+    server_mod.main([])  # the local-llm-pdf-ocr-server script keeps not opening a browser
+    assert len(opened) == 1
+
+
+def test_a_file_named_serve_is_still_ocr_input(monkeypatch, tmp_path):
+    import pytest
+    from pdf_ocr import cli
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "serve").write_bytes(b"")
+    monkeypatch.setattr(cli, "_serve", lambda argv: pytest.fail("dispatched to the dashboard"))
+    with pytest.raises(SystemExit):
+        cli.main(["serve", "--no-such-option"])
+
+
+def test_serve_without_the_web_extra_explains_the_fix(monkeypatch, capsys):
+    import builtins
+    import sys
+    import pytest
+    from pdf_ocr import cli
+
+    real_import = builtins.__import__
+
+    def no_fastapi(name, *args, **kwargs):
+        if name == "pdf_ocr.server":
+            raise ModuleNotFoundError("No module named 'fastapi'", name="fastapi")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.delitem(sys.modules, "pdf_ocr.server", raising=False)
+    monkeypatch.setattr(builtins, "__import__", no_fastapi)
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["serve"])
+    assert exit_info.value.code == 1
+    assert "local-llm-pdf-ocr[web]" in capsys.readouterr().err

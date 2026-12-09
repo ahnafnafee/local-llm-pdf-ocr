@@ -2,6 +2,8 @@
 
 Run `uv run scripts/confidence_eval.py --path hybrid --api-base http://localhost:1234/v1`
 against a running vision server. Use `--path grounded` to exercise grounded OCR.
+Page images default to each model profile's size, as the pipeline uses them;
+`--max-image-dim` overrides it. Every `history.csv` row records the model and image size.
 These are actual model calls. Unit tests use injected transports and do not establish
 recognition quality. The image evaluator is `scripts/confidence_image.py`.
 
@@ -45,6 +47,12 @@ uv run scripts/review_reference_corrections.py notes 0 --output review.png
 The red rectangle marks the original annotation region. The notes content check now
 requires `FK can have null value`, as written on page 1; its former `PK` reading was
 false. Model text must satisfy the corrected fact without the former edit allowance.
+
+The handwritten and hybrid (handwritten form) references were checked against their
+source pages rendered at 144 dpi on 2026-12-09. Every block matched what is written,
+so those fixtures are unchanged. Two readings stay as annotated because the page is
+ambiguous: the loosely written first "Halting" and "Conjunction", which may lack
+its first "n". The digital reference has not been checked this way.
 
 Dense reference version 3 adds the previously omitted printed exercise panel on
 source page 3. Its 16 lines and source-pixel coordinates were transcribed from a

@@ -17,9 +17,11 @@ from pdf_ocr.inference import (
     OpenAICompatibleClient,
     VisionClient,
     ensure_model_available,
+    resolve_max_image_dim,
 )
 from pdf_ocr.utils.image import crop_for_ocr
-from pdf_ocr.core.profiles import resolve_profile
+from pdf_ocr.utils.latex_text import html_to_text, latex_to_text
+from pdf_ocr.core.profiles import ModelProfile, resolve_profile
 
 
 PAGE_PROMPT = (
@@ -115,6 +117,7 @@ class OCRProcessor:
     CROP_MAX_TOKENS: int = 256
     # Subclasses may implement their own recognition methods without a client.
     crop_canvas_size: int | None = None
+    profile: ModelProfile = ModelProfile()  # subclasses that skip __init__ keep generic behavior
 
     def __init__(
         self, api_base: str | None = None, model: str | None = None, *,
@@ -122,14 +125,27 @@ class OCRProcessor:
         page_prompt: str | None = None,
         crop_prompt: str | None = None,
         profile: str | None = None,
+        page_timeout_s: float | None = None,
+        page_max_tokens: int | None = None,
+        crop_timeout_s: float | None = None,
+        crop_max_tokens: int | None = None,
     ):
         config = LLMConfig.from_env(
             api_base=api_base, model=model, api_key=api_key,
             require_endpoint=client is None,
         )
+        self.profile = resolve_profile(config.model, profile)
+        # Explicit argument, then the model profile, then the class default.
+        for name, value in (("PAGE_TIMEOUT_S", page_timeout_s), ("PAGE_MAX_TOKENS", page_max_tokens),
+                            ("CROP_TIMEOUT_S", crop_timeout_s), ("CROP_MAX_TOKENS", crop_max_tokens)):
+            if value is None:
+                value = getattr(self.profile, name.lower())
+            if value is not None:
+                if not 0 < value < float("inf"):  # rejects NaN and inf too
+                    raise ValueError(f"{name.lower()} must be finite and positive; got {value!r}")
+                setattr(self, name, value)
         self.api_base = config.api_base
         self.model = config.model
-        self.profile = resolve_profile(self.model, profile)
         self.native_layout = self.profile.native_layout and page_prompt is None
         self.temperature = self.profile.temperature
         # A bounded page canvas is an alternate view for format failures,
@@ -154,6 +170,13 @@ class OCRProcessor:
     async def ensure_model_available(self) -> None:
         """Verify the server advertises the configured model ID."""
         await ensure_model_available(self.client, self.model)
+
+    async def fit_image_dim(self, requested: int | None = None) -> int:
+        """Page-image size: `requested`, else the profile size capped by the context window."""
+        return await resolve_max_image_dim(
+            self.client, self.model, requested=requested,
+            preferred=self.profile.max_image_dim, output_tokens=self.PAGE_MAX_TOKENS,
+        )
 
     async def ensure_model_loaded(self) -> None:
         """Compatibility alias; availability does not imply memory residency."""
@@ -182,6 +205,10 @@ class OCRProcessor:
         if not text:
             return []
         body = _strip_yaml_front_matter(text)
+        if self.profile.html_to_text:
+            body = html_to_text(body)
+        if self.profile.latex_to_text:
+            body = latex_to_text(body)
         lines = [line.strip() for line in body.split("\n") if line.strip()]
         # Linear alignment cannot bind table cells or diagram labels reliably.
         # Read only the front matter, never similarly named text in the body.
@@ -246,6 +273,10 @@ class OCRProcessor:
         if not text:
             return ""
         body = _strip_yaml_front_matter(text)
+        if self.profile.html_to_text:
+            body = html_to_text(body)
+        if self.profile.latex_to_text:
+            body = latex_to_text(body)
         result = " ".join(line.strip() for line in body.split("\n") if line.strip())
         if _is_fallback_response(result):
             return ""
@@ -260,7 +291,10 @@ class OCRProcessor:
         The total deadline includes truncation retries and the alternate view.
         """
         async def recognize():
-            image = await asyncio.to_thread(crop_for_ocr, page_image, bbox, mask_boxes=mask_boxes)
+            image = await asyncio.to_thread(
+                crop_for_ocr, page_image, bbox, mask_boxes=mask_boxes,
+                padding=self.profile.crop_padding, min_dim=self.profile.crop_min_dim,
+            )
             if image is None:
                 return ""
             text = await self.perform_ocr_on_crop(image)
@@ -268,7 +302,7 @@ class OCRProcessor:
             if self.crop_canvas_size is not None and formatted:
                 alternate = await asyncio.to_thread(
                     crop_for_ocr, page_image, bbox, mask_boxes=mask_boxes,
-                    canvas_size=self.crop_canvas_size,
+                    padding=self.profile.crop_padding, canvas_size=self.crop_canvas_size,
                 )
                 if alternate is not None:
                     logging.debug("Retrying formatted region transcription on a source-pixel canvas.")

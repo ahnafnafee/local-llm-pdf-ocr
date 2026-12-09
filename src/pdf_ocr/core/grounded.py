@@ -36,7 +36,7 @@ from typing import Any, Awaitable, Callable, Optional, Protocol
 from pdf_ocr.inference import (
     DEFAULT_GROUNDED_MODEL, IncompleteCompletionError, LLMCallError, LLMConfig,
     OpenAICompatibleClient, VisionClient,
-    ensure_model_available,
+    ensure_model_available, resolve_max_image_dim,
 )
 from pdf_ocr.utils.pages import select_pages
 from pdf_ocr.core.profiles import resolve_profile
@@ -463,7 +463,7 @@ class PromptedGroundedOCR:
         max_image_dim: int | None = None,
         dpi: int = 150,
         prompt: str | None = None,
-        timeout_s: float = 240.0,
+        timeout_s: float | None = None,
         max_tokens: int | None = None,
         concurrency: int = 1,
         *,
@@ -488,6 +488,7 @@ class PromptedGroundedOCR:
             )
         self.client = client
         self.max_image_dim = max_image_dim if max_image_dim is not None else self.profile.max_image_dim
+        self._image_dim_explicit = max_image_dim is not None
         self.dpi = dpi
         self.prompt = prompt if prompt is not None else (
             self.profile.grounding_prompt or DEFAULT_GROUNDING_PROMPT
@@ -496,7 +497,7 @@ class PromptedGroundedOCR:
         self._check_full_page_coverage = prompt is None and self.grounding_format == "json"
         self._verify_inline_identifiers = prompt is None and self.profile.verify_inline_identifiers
         self.coordinate_space = "auto" if prompt else "normalized_1000"
-        self.timeout_s = timeout_s
+        self.timeout_s = timeout_s if timeout_s is not None else (self.profile.page_timeout_s or 240.0)
         self.max_tokens = max_tokens if max_tokens is not None else self.profile.grounded_max_tokens
         self.concurrency = concurrency
         self._native_regions = prompt is None and self.profile.native_layout
@@ -506,6 +507,16 @@ class PromptedGroundedOCR:
     async def ensure_model_available(self) -> None:
         """Verify the server advertises the configured model ID."""
         await ensure_model_available(self.client, self.model)
+
+    async def fit_image_dim(self, requested: int | None = None) -> int:
+        """Set and return the page-image size, capping the profile size by the context window."""
+        if requested is None and self._image_dim_explicit:
+            requested = self.max_image_dim
+        self.max_image_dim = await resolve_max_image_dim(
+            self.client, self.model, requested=requested,
+            preferred=self.profile.max_image_dim, output_tokens=self.max_tokens,
+        )
+        return self.max_image_dim
 
     async def ensure_model_loaded(self) -> None:
         """Compatibility alias; availability does not imply memory residency."""

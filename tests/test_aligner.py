@@ -418,3 +418,70 @@ class TestReadingOrderSort:
             assert max(xs) - min(xs) < 0.1, f"column band leaked at {start}"
         # Across runs, x must be increasing (left → right).
         assert x_centers[0] < x_centers[3] < x_centers[6]
+
+
+def test_detection_cache_reuses_boxes_without_the_detector(tmp_path, monkeypatch):
+    from pdf_ocr.core.aligner import HybridAligner
+    from pdf_ocr.core.geometry import OrientedBox
+
+    calls = []
+    box = OrientedBox([0.1, 0.2, 0.3, 0.4], quad=[0.1, 0.2, 0.3, 0.2, 0.3, 0.4, 0.1, 0.4],
+                      angle=0.0, confidence=0.9)
+    monkeypatch.setattr(HybridAligner, "_detect", lambda self, imgs: calls.append(len(imgs)) or [[box] for _ in imgs])
+    first = HybridAligner(cache_dir=tmp_path).get_detected_boxes_batch([b"a", b"b"])
+    again = HybridAligner(cache_dir=tmp_path).get_detected_boxes_batch([b"b", b"a", b"c"])
+    assert calls == [2, 1]
+    assert again[0] == first[0] == [box]
+    assert again[0][0].quad == box.quad and again[0][0].confidence == 0.9
+
+
+def test_remote_detection_matches_the_local_box_shape(monkeypatch):
+    import requests
+    from pdf_ocr.core.aligner import HybridAligner
+
+    sent = {}
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"results": [{"bboxes": [{"polygon": [[10, 20], [50, 20], [50, 40], [10, 40]],
+                                             "confidence": 0.8}]}]}
+
+    def post(url, json, headers, timeout):
+        sent.update(url=url, items=json["items"], auth=headers.get("Authorization"))
+        return Response()
+
+    monkeypatch.setattr(requests, "post", post)
+    import io
+    from PIL import Image
+    buf = io.BytesIO(); Image.new("RGB", (100, 200), "white").save(buf, "PNG")
+    [[box]] = HybridAligner(detect_url="https://svc/detect", api_key="k").get_detected_boxes_batch([buf.getvalue()])
+    assert sent["url"] == "https://svc/detect" and sent["auth"] == "Bearer k" and len(sent["items"]) == 1
+    assert list(box) == [0.1, 0.1, 0.5, 0.2]
+    assert box.confidence == 0.8 and box.angle == 0.0
+
+
+def test_detector_key_is_never_sent_over_plain_http(monkeypatch):
+    import pytest
+    import requests
+    from pdf_ocr.core.aligner import HybridAligner
+
+    proxies = {}
+    monkeypatch.setattr(requests.utils, "get_environ_proxies", lambda url, no_proxy=None: proxies)
+    with pytest.raises(ValueError, match="https"):
+        HybridAligner(detect_url="http://detector.example/detect", api_key="k")
+    HybridAligner(detect_url="http://detector.example/detect")  # no key: allowed
+    HybridAligner(detect_url="https://detector.example/detect", api_key="k")
+    HybridAligner(detect_url="http://127.0.0.1:8000/detect", api_key="k")
+    tailnet = HybridAligner(detect_url="http://box.tailnet.ts.net:4001/detect", api_key="k")
+
+    # A proxy would see the bearer header in plaintext, so the exemption no longer holds,
+    # whether the proxy is configured before construction or before a request.
+    proxies["http"] = "http://proxy.example:8080"
+    with pytest.raises(ValueError, match="https"):
+        HybridAligner(detect_url="http://box.tailnet.ts.net:4001/detect", api_key="k")
+    with pytest.raises(ValueError, match="https"):
+        tailnet._detect_remote([b"img"])
+    HybridAligner(detect_url="https://box.tailnet.ts.net/detect", api_key="k")

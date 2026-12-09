@@ -42,13 +42,13 @@ setTheme(savedTheme === 'dark');
 // Progress Elements
 const progressBar = document.getElementById('progress-bar');
 const statusText = document.getElementById('status-text');
+const progressCount = document.getElementById('progress-count');
+const progressFile = document.getElementById('progress-file');
 const subStatus = document.getElementById('sub-status');
 
 // Generate Client ID
 const clientId = Math.random().toString(36).substring(7);
 
-// Prefix shown on every progress line so multi-file runs say which file.
-let currentFileLabel = '';
 
 // Initialize WebSocket
 let ws;
@@ -61,7 +61,8 @@ function connectWS() {
         try {
             const data = JSON.parse(event.data);
             if (data.status) {
-                updateProgress(currentFileLabel + data.status, data.percent);
+                updateProgress(data.status, data.percent);
+                if (data.stage) setStage(data.stage, data.status);
             }
         } catch (e) {
             console.log("WS content is not JSON:", event.data);
@@ -75,10 +76,58 @@ function connectWS() {
 
 connectWS();
 
+const progressTrack = document.getElementById('progress-track');
 function updateProgress(message, percent) {
     statusText.innerText = message;
     progressBar.style.width = `${percent}%`;
     subStatus.innerText = `${percent}%`;
+    if (progressTrack) progressTrack.setAttribute('aria-valuenow', String(percent));
+}
+
+// --- stage rows on the processing screen -----------------------------------
+
+const STAGE_ORDER = ['convert', 'detect', 'ocr', 'refine', 'embed'];
+// Stages each engine can emit; the others are hidden for that run.
+const ENGINE_STAGES = {
+    hybrid: STAGE_ORDER,
+    grounded: ['ocr', 'embed'],
+    text: ['convert', 'ocr', 'embed'],
+};
+const stageRows = {};
+document.querySelectorAll('#stage-list li').forEach(li => {
+    stageRows[li.dataset.stage] = {
+        li,
+        detail: li.querySelector('.stage-detail'),
+        defaultDetail: li.querySelector('.stage-detail').textContent,
+    };
+});
+
+function resetStages() {
+    const shown = ENGINE_STAGES[engine] || STAGE_ORDER;
+    for (const [name, row] of Object.entries(stageRows)) {
+        row.li.classList.remove('done', 'active');
+        row.li.classList.toggle('hidden', !shown.includes(name));
+        row.detail.textContent = row.defaultDetail;
+    }
+    processView.dataset.stage = '';
+}
+
+function setStage(stage, message) {
+    const at = STAGE_ORDER.indexOf(stage);
+    if (at < 0) return;
+    processView.dataset.stage = stage;
+    STAGE_ORDER.forEach((name, i) => {
+        const row = stageRows[name];
+        if (!row) return;
+        if (i < at) {
+            if (row.li.classList.contains('active')) { row.li.classList.remove('active'); }
+            if (!row.li.classList.contains('hidden')) row.li.classList.add('done');
+        } else if (i === at) {
+            row.li.classList.remove('done');
+            row.li.classList.add('active');
+            row.detail.textContent = message;
+        }
+    });
 }
 
 // Elapsed-time stopwatch: ticks during processing, frozen per result row.
@@ -112,9 +161,9 @@ function stopTimer() {
 // ============================================================================
 
 const ENGINE_DESC = {
-    hybrid: 'Surya layout detection + a full-page vision LLM + DP line-to-box alignment, with per-box crop refine. Works with any OCR-capable VLM.',
-    grounded: 'A bbox-native VLM (Qwen3-VL, Qwen2.5-VL, …) returns text and coordinates in one call. Skips Surya, alignment, and refine — point Model at a grounding-capable VLM.',
-    text: 'OCR each page to plain text — no layout detection, no alignment, no refine, no detection-model load. The fastest path; raise Concurrency to read more pages at once.',
+    hybrid: 'Surya finds the regions, the model reads the page, and each line is matched to its box. Empty boxes are read again. Works with any OCR-capable vision model.',
+    grounded: 'A grounding model such as Qwen3-VL returns text and coordinates in one call. No Surya, alignment or refine, so pick a grounding-capable model.',
+    text: 'Reads each page to plain text with no layout detection or alignment. The fastest path; raise Concurrency to read more pages at once.',
 };
 
 const engineGroup = document.getElementById('engine-group');
@@ -122,11 +171,20 @@ const engineDesc = document.getElementById('engine-desc');
 const formatSelectEl = document.getElementById('format-select');
 const formatNote = document.getElementById('format-note');
 const modelInput = document.getElementById('model-input');
-const modelList = document.getElementById('model-list');
+const modelSelect = document.getElementById('model-select');
+const serverSelect = document.getElementById('server-select');
 const modelStatus = document.getElementById('model-status');
 const modelDot = document.getElementById('model-dot');
 const refreshModelsBtn = document.getElementById('refresh-models');
-const apiBaseInput = document.getElementById('opt-api-base');
+const endpointHost = document.getElementById('endpoint-host');
+const advancedToggle = document.getElementById('advanced-toggle');
+const advancedPanel = document.getElementById('advanced');
+
+advancedToggle.addEventListener('click', () => {
+    const open = advancedToggle.getAttribute('aria-expanded') !== 'true';
+    advancedToggle.setAttribute('aria-expanded', String(open));
+    advancedPanel.classList.toggle('hidden', !open);
+});
 
 // Every persisted control, keyed by the localStorage field name.
 const OPT_FIELDS = {
@@ -134,13 +192,14 @@ const OPT_FIELDS = {
     format: formatSelectEl,
     model: modelInput,
     model_profile: document.getElementById('opt-model-profile'),
-    // api_base is intentionally NOT persisted: loadModels() re-fills it from
-    // the server's resolved endpoint on every load so it can't go stale when
-    // .env changes. It's still sent from apiBaseInput directly in processOne.
     dpi: document.getElementById('opt-dpi'),
     pages: document.getElementById('opt-pages'),
     concurrency: document.getElementById('opt-concurrency'),
     max_image_dim: document.getElementById('opt-max-dim'),
+    page_timeout: document.getElementById('opt-page-timeout'),
+    page_max_tokens: document.getElementById('opt-page-max-tokens'),
+    crop_timeout: document.getElementById('opt-crop-timeout'),
+    crop_max_tokens: document.getElementById('opt-crop-max-tokens'),
     verify_model: document.getElementById('opt-verify'),
     refine: document.getElementById('opt-refine'),
     dense_mode: document.getElementById('opt-dense-mode'),
@@ -153,6 +212,13 @@ const OPT_FIELDS = {
 };
 
 let engine = 'hybrid';
+
+for (const [key, text] of Object.entries(ENGINE_DESC)) {
+    const span = document.createElement('span');
+    span.dataset.engine = key;
+    span.textContent = text;
+    engineDesc.appendChild(span);
+}
 
 function applyVisibility() {
     document.querySelectorAll('.opt-group[data-engine]').forEach(el => {
@@ -168,7 +234,9 @@ function setEngine(next) {
     engine = next;
     engineGroup.querySelectorAll('button').forEach(b =>
         b.setAttribute('aria-pressed', String(b.dataset.engine === next)));
-    engineDesc.textContent = ENGINE_DESC[next];
+    engineGroup.style.setProperty('--seg-index', [...engineGroup.querySelectorAll('button')].findIndex(b => b.dataset.engine === next));
+    engineDesc.querySelectorAll('span').forEach(s =>
+        s.setAttribute('aria-hidden', String(s.dataset.engine !== next)));
     if (next === 'text') {
         formatSelectEl.dataset.prev = formatSelectEl.value === 'txt' ? 'pdf' : formatSelectEl.value;
         formatSelectEl.value = 'txt';
@@ -192,7 +260,18 @@ function currentFormat() {
     return engine === 'text' ? 'txt' : formatSelectEl.value;
 }
 
-// --- model discovery --------------------------------------------------------
+// --- servers and model discovery ------------------------------------------
+
+const OTHER_MODEL = '__other__';
+const SERVER_KEY = 'ocr-server';
+let servers = [];
+let modelsRequest = 0;
+
+// Replace a select's options while keeping its styled <button> (see index.html).
+function setOptions(select, options) {
+    select.querySelectorAll('option').forEach(o => o.remove());
+    select.append(...options);
+}
 
 function shortEndpoint(url) {
     try { return new URL(url).host; } catch (e) { return url; }
@@ -203,39 +282,201 @@ function setModelStatus(text, ok) {
     modelDot.classList.toggle('off', !ok);
 }
 
-async function loadModels() {
-    const apiBase = apiBaseInput.value.trim();
-    const url = apiBase ? `/models?api_base=${encodeURIComponent(apiBase)}` : '/models';
-    setModelStatus('Querying endpoint…', true);
+function selectedServer() {
+    return servers.find(s => s.id === serverSelect.value);
+}
+
+async function api(path, options = {}) {
+    const resp = await fetch(path, options);
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `Request failed (${resp.status})`);
+    return data;
+}
+
+async function loadServers() {
     try {
-        const resp = await fetch(url);
-        const data = await resp.json();
-        modelList.replaceChildren();
-        for (const m of (data.models || [])) {
-            const o = document.createElement('option');
-            o.value = m;
-            modelList.appendChild(o);
-        }
-        if (!modelInput.value) modelInput.value = data.default || '';
-        // Show the actual resolved endpoint as the field's value. It isn't
-        // persisted (see OPT_FIELDS), so it always re-syncs from the server's
-        // .env on load and never goes stale; editing it overrides per session.
-        if (data.endpoint) apiBaseInput.value = data.endpoint;
-        const where = shortEndpoint(data.endpoint || apiBase || '');
-        if (data.models && data.models.length) {
-            setModelStatus(`${data.models.length} model(s) available · ${where}`, true);
-        } else if (!data.endpoint) {
-            setModelStatus('Set an endpoint in Advanced and choose a vision model', false);
-        } else {
-            setModelStatus(`No models listed · type a name · ${where}`, false);
-        }
+        servers = (await api('/servers')).servers;
     } catch (e) {
-        setModelStatus('Endpoint unreachable · type a model name', false);
+        servers = [];
+    }
+    const wanted = serverSelect.value || localStorage.getItem(SERVER_KEY) || 'env';
+    setOptions(serverSelect, servers.map(s => new Option(s.name, s.id)));
+    serverSelect.value = servers.some(s => s.id === wanted) ? wanted : 'env';
+    renderServerList();
+    await loadModels();
+}
+
+// The free-text field always holds the chosen model, so persistence and upload read one place.
+function syncModelInput() {
+    const other = modelSelect.hidden || modelSelect.value === OTHER_MODEL;
+    modelInput.hidden = !other;
+    if (!other) modelInput.value = modelSelect.value;
+}
+
+function renderModels(models, fallback) {
+    const current = modelInput.value.trim() || fallback;
+    if (!models.length) {
+        modelSelect.hidden = true;
+        modelInput.value = current;
+    } else {
+        setOptions(modelSelect, [...models.map(m => new Option(m, m)), new Option('Other model…', OTHER_MODEL)]);
+        modelSelect.hidden = false;
+        modelSelect.value = models.includes(current) ? current : (current ? OTHER_MODEL : models[0]);
+        if (modelSelect.value === OTHER_MODEL) modelInput.value = current;
+    }
+    syncModelInput();
+}
+
+async function loadModels() {
+    const server = selectedServer();
+    const request = ++modelsRequest;
+    const where = server ? `${server.name} · ${shortEndpoint(server.api_base)}` : '';
+    if (endpointHost) endpointHost.textContent = server ? server.name : 'not set';
+    setModelStatus('Querying server…', true);
+    try {
+        const data = await api(`/models?server=${encodeURIComponent(serverSelect.value)}`);
+        if (request !== modelsRequest) return; // a newer server choice superseded this one
+        const models = data.models || [];
+        renderModels(models, data.default || '');
+        if (models.length) setModelStatus(`${models.length} model(s) · ${where}`, true);
+        else setModelStatus(`No models listed · type a name · ${where}`, false);
+    } catch (e) {
+        if (request !== modelsRequest) return;
+        renderModels([], '');
+        setModelStatus(`Server unreachable · type a model name · ${where}`, false);
     }
 }
 
+serverSelect.addEventListener('change', () => {
+    localStorage.setItem(SERVER_KEY, serverSelect.value);
+    modelInput.value = ''; // another server lists other models; take its first
+    loadModels();
+});
+modelSelect.addEventListener('change', () => {
+    if (modelSelect.value === OTHER_MODEL) modelInput.value = '';
+    syncModelInput();
+    if (!modelInput.hidden) modelInput.focus();
+});
 if (refreshModelsBtn) refreshModelsBtn.addEventListener('click', loadModels);
-if (apiBaseInput) apiBaseInput.addEventListener('change', loadModels);
+
+// --- server manager dialog ------------------------------------------------
+
+const serversDialog = document.getElementById('servers-dialog');
+const serversList = document.getElementById('servers-list');
+const serverForm = document.getElementById('server-form');
+const serverFormTitle = document.getElementById('server-form-title');
+const srvName = document.getElementById('srv-name');
+const srvBase = document.getElementById('srv-base');
+const srvKey = document.getElementById('srv-key');
+const srvStatus = document.getElementById('srv-status');
+const srvCancel = document.getElementById('srv-cancel');
+let editingId = null;
+
+function resetServerForm() {
+    editingId = null;
+    serverForm.reset();
+    serverFormTitle.textContent = 'Add a server';
+    srvKey.placeholder = 'Optional';
+    srvCancel.hidden = true;
+    srvStatus.textContent = '';
+}
+
+function renderServerList() {
+    serversList.replaceChildren(...servers.map(s => {
+        const li = document.createElement('li');
+        const text = document.createElement('div');
+        text.className = 'srv-text';
+        const name = document.createElement('div');
+        name.className = 'srv-name';
+        name.textContent = s.name;
+        const url = document.createElement('div');
+        url.className = 'srv-meta';
+        url.textContent = s.api_base;
+        url.title = s.api_base;
+        const key = document.createElement('div');
+        key.className = 'srv-meta';
+        key.textContent = s.has_key ? `Key ${s.key_hint || 'saved'}` : 'No key';
+        text.append(name, url, key);
+        li.append(text);
+        if (s.editable) {
+            const edit = document.createElement('button');
+            edit.type = 'button';
+            edit.className = 'btn btn-quiet btn-small';
+            edit.textContent = 'Edit';
+            edit.addEventListener('click', () => {
+                editingId = s.id;
+                serverFormTitle.textContent = `Edit ${s.name}`;
+                srvName.value = s.name;
+                srvBase.value = s.api_base;
+                srvKey.value = '';
+                srvKey.placeholder = s.has_key ? `Saved key ${s.key_hint} · leave blank to keep` : 'Optional';
+                srvCancel.hidden = false;
+                srvStatus.textContent = 'Changing the base URL drops the saved key unless you enter one.';
+                srvName.focus();
+            });
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'btn btn-quiet btn-small srv-danger';
+            del.textContent = 'Delete';
+            del.addEventListener('click', async () => {
+                if (!confirm(`Delete ${s.name} and its saved key?`)) return;
+                await api(`/servers/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
+                if (editingId === s.id) resetServerForm();
+                await loadServers();
+            });
+            li.append(edit, del);
+        }
+        return li;
+    }));
+}
+
+document.getElementById('manage-servers').addEventListener('click', () => {
+    resetServerForm();
+    serversDialog.showModal();
+});
+document.getElementById('servers-close').addEventListener('click', () => serversDialog.close());
+srvCancel.addEventListener('click', resetServerForm);
+
+document.getElementById('srv-test').addEventListener('click', async () => {
+    const base = srvBase.value.trim();
+    if (!base) { srvStatus.textContent = 'Enter a base URL first.'; return; }
+    const saved = editingId && servers.find(s => s.id === editingId);
+    // An unchanged URL on a saved server can reuse its stored key; anything else uses only what is typed.
+    const useSaved = saved && saved.api_base === base.replace(/\/+$/, '');
+    const url = useSaved ? `/models?server=${encodeURIComponent(editingId)}` : `/models?api_base=${encodeURIComponent(base)}`;
+    const key = srvKey.value.trim();
+    srvStatus.textContent = 'Fetching models…';
+    try {
+        const data = await api(url, key ? { headers: { 'X-LLM-API-Key': key } } : {});
+        const models = data.models || [];
+        srvStatus.textContent = models.length
+            ? `${models.length} model(s): ${models.slice(0, 6).join(', ')}${models.length > 6 ? ', …' : ''}`
+            : 'Reached the server, but it listed no models. Check the URL and key.';
+    } catch (e) {
+        srvStatus.textContent = `Could not fetch models: ${e.message}`;
+    }
+});
+
+serverForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const key = srvKey.value.trim();
+    const body = { name: srvName.value, api_base: srvBase.value };
+    if (key || !editingId) body.api_key = key;
+    try {
+        const saved = await api(editingId ? `/servers/${encodeURIComponent(editingId)}` : '/servers', {
+            method: editingId ? 'PUT' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+        resetServerForm();
+        serverSelect.value = saved.id;
+        localStorage.setItem(SERVER_KEY, saved.id);
+        modelInput.value = '';
+        await loadServers();
+    } catch (err) {
+        srvStatus.textContent = err.message;
+    }
+});
 
 // --- persistence ------------------------------------------------------------
 
@@ -262,9 +503,9 @@ function restoreConfig() {
 }
 
 // Text-only overrides the output format, so gray out the dropdown when it's on.
-// (Handled inside setEngine — this just wires the initial state.)
+// (Handled inside setEngine; this just wires the initial state.)
 restoreConfig();
-loadModels();
+loadServers();
 
 // Drag & Drop
 dropZone.addEventListener('dragover', (e) => {
@@ -311,57 +552,94 @@ function isAllowedFile(f) {
         || ALLOWED_EXT.test(f.name);
 }
 
-// Drop-zone feedback: swap the prompt for the filename + a check glyph so a
-// dropped file is unmistakable. Default markup is captured so reset restores it.
-const dropGlyphEl = dropZone.querySelector('.drop-glyph');
-const dropTitleEl = dropZone.querySelector('.drop-title');
-const dropSubEl = dropZone.querySelector('.drop-sub');
-const DEFAULT_GLYPH = dropGlyphEl ? dropGlyphEl.innerHTML : '';
-const DEFAULT_TITLE = dropTitleEl ? dropTitleEl.textContent : '';
-const DEFAULT_SUB = dropSubEl ? dropSubEl.textContent : '';
-// Static, code-authored markup (no user content) — safe to assign.
-const CHECK_GLYPH = '<svg width="30" height="30" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M5 13l4 4L19 7" /></svg>';
+const addFilesBtn = document.getElementById('add-files');
+const dropMore = document.getElementById('drop-more');
+const fileCount = document.getElementById('file-count');
+const startHint = document.getElementById('start-hint');
 
-function markDropLoaded(files) {
-    dropZone.classList.add('loaded');
-    if (dropGlyphEl) dropGlyphEl.innerHTML = CHECK_GLYPH;
-    if (dropTitleEl) dropTitleEl.textContent = files.length === 1 ? files[0].name : `${files.length} files ready`;
-    if (dropSubEl) dropSubEl.textContent = 'Click or drop to replace';
+function formatBytes(n) {
+    if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function clearDropLoaded() {
-    dropZone.classList.remove('loaded');
-    if (dropGlyphEl) dropGlyphEl.innerHTML = DEFAULT_GLYPH;
-    if (dropTitleEl) dropTitleEl.textContent = DEFAULT_TITLE;
-    if (dropSubEl) dropSubEl.textContent = DEFAULT_SUB;
+function fileKind(f) {
+    const ext = (f.name.match(/\.([^.]+)$/) || [, ''])[1].toUpperCase();
+    return ext === 'JPEG' ? 'JPG' : ext === 'TIFF' ? 'TIF' : (ext || 'FILE').slice(0, 4);
 }
 
-// List each selected file by name (2+ files; a single file is already named
-// in the drop zone). textContent keeps filenames inert — never parsed as markup.
-function renderFileList(files) {
-    if (!fileListEl) return;
+const fileKey = f => `${f.name}|${f.size}|${f.lastModified}`;
+
+// textContent keeps filenames inert: they are never parsed as markup.
+function renderFileList() {
     fileListEl.replaceChildren();
-    if (files.length < 2) return;
-    for (const f of files) {
-        const row = document.createElement('div');
-        row.className = 'file-row';
-        row.textContent = f.name;
-        fileListEl.appendChild(row);
+    for (const f of selectedFiles) {
+        const li = document.createElement('li');
+        li.className = 'file-row';
+        const kind = document.createElement('span');
+        kind.className = 'file-kind';
+        kind.setAttribute('aria-hidden', 'true');
+        kind.textContent = fileKind(f);
+        const text = document.createElement('span');
+        text.className = 'file-text';
+        const name = document.createElement('span');
+        name.className = 'file-name';
+        name.textContent = f.name;
+        name.title = f.name;
+        const meta = document.createElement('span');
+        meta.className = 'file-meta';
+        meta.textContent = `${fileKind(f)} · ${formatBytes(f.size)}`;
+        text.append(name, meta);
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'file-remove';
+        remove.setAttribute('aria-label', `Remove ${f.name}`);
+        remove.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+        remove.addEventListener('click', () => {
+            selectedFiles = selectedFiles.filter(x => x !== f);
+            refreshSelection();
+        });
+        li.append(kind, text, remove);
+        fileListEl.appendChild(li);
     }
 }
 
-// Selecting files no longer auto-starts — it arms the "Run OCR" button.
+function refreshSelection() {
+    const n = selectedFiles.length;
+    dropZone.classList.toggle('loaded', n > 0);
+    readyRow.classList.toggle('hidden', n === 0);
+    renderFileList();
+    const total = selectedFiles.reduce((sum, f) => sum + f.size, 0);
+    fileCount.textContent = n === 1 ? '1 file on the glass' : `${n} files on the glass`;
+    startBtn.disabled = n === 0;
+    startBtn.textContent = n > 1 ? `Run OCR on ${n} files` : 'Run OCR';
+    startHint.textContent = n === 0
+        ? 'Add at least one file to start.'
+        : n === 1 ? `${formatBytes(total)} ready.` : `${formatBytes(total)} in all. Files run one after another with the same settings.`;
+    if (n === 0) fileInput.value = '';
+}
+
+// New files are added to the selection; an identical file is not added twice.
 function selectFiles(fileList) {
     const files = Array.from(fileList).filter(isAllowedFile);
     if (files.length === 0) {
         alert('Please choose PDF or image file(s).');
         return;
     }
-    selectedFiles = files;
-    markDropLoaded(files);
-    renderFileList(files);
-    if (readyRow) readyRow.classList.remove('hidden');
+    const seen = new Set(selectedFiles.map(fileKey));
+    for (const f of files) if (!seen.has(fileKey(f))) { selectedFiles.push(f); seen.add(fileKey(f)); }
+    fileInput.value = '';
+    refreshSelection();
 }
+
+addFilesBtn.addEventListener('click', () => fileInput.click());
+dropMore.addEventListener('click', () => fileInput.click());
+dropMore.addEventListener('dragover', (e) => { e.preventDefault(); dropMore.classList.add('dragover'); });
+dropMore.addEventListener('dragleave', () => dropMore.classList.remove('dragover'));
+dropMore.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropMore.classList.remove('dragover');
+    if (e.dataTransfer.files.length) selectFiles(e.dataTransfer.files);
+});
 
 if (startBtn) {
     startBtn.addEventListener('click', () => {
@@ -377,21 +655,23 @@ async function processFiles(files) {
     uploadView.classList.add('hidden');
     processView.classList.remove('hidden');
 
+    const format = currentFormat();
     const results = [];
     for (let i = 0; i < files.length; i++) {
-        currentFileLabel = files.length > 1 ? `File ${i + 1}/${files.length}: ` : '';
+        progressCount.textContent = files.length > 1 ? `File ${i + 1} of ${files.length}` : 'Processing';
+        progressFile.textContent = files[i].name;
+        progressFile.title = files[i].name;
         try {
             results.push(await processOne(files[i]));
         } catch (error) {
             console.error(error);
-            stopTimer();
-            // Record the failure and keep going with the remaining files.
-            results.push({ name: files[i].name, error: error.message || 'failed' });
+            const secs = stopTimer();
+            // Record the failure, with its time, and keep going with the remaining files.
+            results.push({ name: files[i].name, error: error.message || 'failed', secs });
         }
     }
-    currentFileLabel = '';
 
-    renderResults(results, files.length);
+    renderResults(results, files.length, format);
     processView.classList.add('hidden');
     resultView.classList.remove('hidden');
 }
@@ -400,7 +680,8 @@ const FORMAT_SUFFIX = { pdf: '.pdf', html: '.html', md: '.md', txt: '.txt' };
 
 // Process a single file via /process and return its result descriptor.
 async function processOne(file) {
-    updateProgress(`${currentFileLabel}Uploading…`, 0);
+    updateProgress('Uploading…', 0);
+    resetStages();
     startTimer();
 
     const format = currentFormat();
@@ -413,11 +694,14 @@ async function processOne(file) {
     formData.append('format', format);
     formData.append('model', modelInput.value.trim());
     formData.append('model_profile', OPT_FIELDS.model_profile.value);
-    formData.append('api_base', apiBaseInput.value.trim());
+    formData.append('server', serverSelect.value);
     formData.append('dpi', OPT_FIELDS.dpi.value || '200');
     formData.append('pages', OPT_FIELDS.pages.value.trim());
     formData.append('concurrency', OPT_FIELDS.concurrency.value || '0');
-    formData.append('max_image_dim', OPT_FIELDS.max_image_dim.value || '2048');
+    formData.append('max_image_dim', OPT_FIELDS.max_image_dim.value || '');
+    for (const key of ['page_timeout', 'page_max_tokens', 'crop_timeout', 'crop_max_tokens']) {
+        formData.append(key, OPT_FIELDS[key].value.trim());
+    }
     formData.append('refine', OPT_FIELDS.refine.checked ? 'true' : 'false');
     formData.append('dense_mode', OPT_FIELDS.dense_mode.value);
     formData.append('dense_threshold', OPT_FIELDS.dense_threshold.value || '60');
@@ -441,7 +725,7 @@ async function processOne(file) {
     const baseName = file.name.replace(/\.[^.]+$/, '');
     const outName = `OCR_${baseName}${formatSuffix}`;
 
-    // Stash this file's recognized text now — the next file's /process call
+    // Stash this file's recognized text now: the next file's /process call
     // overwrites the server-side text_{client_id}.json.
     let textMap = null;
     try {
@@ -452,7 +736,7 @@ async function processOne(file) {
     return { name: file.name, outName, url, secs, textMap };
 }
 
-// Combine every successful file's recognized text into one Markdown doc —
+// Combine every successful file's recognized text into one Markdown doc:
 // format-agnostic (uses the text layer we already fetch), so it works whatever
 // output format was chosen.
 function buildMergedMarkdown(results) {
@@ -478,14 +762,34 @@ function downloadBlob(blob, name) {
     setTimeout(() => window.URL.revokeObjectURL(url), 1000);
 }
 
-function renderResults(results, total) {
-    const ok = results.filter(r => !r.error).length;
-    if (resultTitle) resultTitle.innerText = total > 1 ? `Done — ${ok}/${total} files` : 'Done';
-    if (resultSummary) {
-        const failed = results.length - ok;
-        resultSummary.innerText = failed ? `${failed} file(s) failed` : 'Saved locally';
+const FORMAT_SHORT = { pdf: 'PDF', html: 'HTML', md: 'Markdown', txt: 'Text' };
+const resultFacts = document.getElementById('result-facts');
+
+const pageCount = r => (r.textMap ? Object.keys(r.textMap).length : 0);
+
+function renderResults(results, total, format) {
+    const ok = results.filter(r => !r.error);
+    const failed = results.length - ok.length;
+    resultTitle.innerText = total === 1
+        ? (failed ? 'The file failed' : 'Text layer embedded')
+        : `${ok.length} of ${total} files done`;
+    resultSummary.innerText = failed === 0
+        ? (total === 1 ? 'Your file is ready to download.' : 'All files are ready to download.')
+        : (ok.length ? `${failed} ${failed === 1 ? 'file' : 'files'} failed. The ${ok.length === 1 ? 'other is' : 'others are'} ready.` : 'Check the error below, then run it again.');
+
+    const pages = ok.reduce((sum, r) => sum + pageCount(r), 0);
+    const secs = results.reduce((sum, r) => sum + (r.secs || 0), 0);
+    const facts = [[String(pages), pages === 1 ? 'Page read' : 'Pages read'], [FORMAT_SHORT[format] || format, 'Output'], [formatDuration(secs), 'Total time']];
+    resultFacts.replaceChildren();
+    for (const [value, label] of facts) {
+        const stat = document.createElement('div');
+        stat.className = 'stat';
+        const v = document.createElement('span'); v.className = 'stat-value'; v.textContent = value;
+        const l = document.createElement('span'); l.className = 'stat-label'; l.textContent = label;
+        stat.append(v, l);
+        resultFacts.appendChild(stat);
     }
-    if (!resultList) return;
+
     resultList.replaceChildren();
     for (const r of results) resultList.appendChild(buildResultRow(r));
 
@@ -493,12 +797,14 @@ function renderResults(results, total) {
     const actions = document.querySelector('.result-actions');
     const existing = document.getElementById('merged-btn');
     if (existing) existing.remove();
-    const withText = results.filter(r => !r.error && r.textMap && Object.keys(r.textMap).length);
-    if (actions && withText.length >= 2) {
+    const withText = ok.filter(r => pageCount(r));
+    if (withText.length >= 2) {
         const btn = document.createElement('button');
         btn.id = 'merged-btn';
-        btn.className = 'btn btn-secondary';
-        btn.innerText = `Download all merged (.md)`;
+        btn.type = 'button';
+        btn.className = 'btn btn-outline';
+        btn.innerText = 'Download all text';
+        btn.title = 'One Markdown file with the text of every file';
         btn.onclick = () => downloadBlob(
             new Blob([buildMergedMarkdown(withText)], { type: 'text/markdown' }),
             'OCR_merged.md',
@@ -508,49 +814,53 @@ function renderResults(results, total) {
 }
 
 function buildResultRow(r) {
-    const row = document.createElement('div');
-    row.className = 'result-row';
+    const row = document.createElement('li');
+    row.className = r.error ? 'result-row failed' : 'result-row';
 
-    const info = document.createElement('div');
-    info.className = 'result-row-info';
+    const mark = document.createElement('span');
+    mark.className = 'file-kind';
+    mark.setAttribute('aria-hidden', 'true');
+    mark.textContent = fileKind({ name: r.error ? r.name : r.outName });
+
+    const text = document.createElement('span');
+    text.className = 'result-text';
     const name = document.createElement('span');
-    name.className = 'result-row-name';
-    name.innerText = r.error ? r.name : r.outName;
-    info.appendChild(name);
+    name.className = 'result-name';
+    name.textContent = r.error ? r.name : r.outName;
+    name.title = name.textContent;
     const meta = document.createElement('span');
-    meta.className = r.error ? 'result-row-time result-row-error' : 'result-row-time';
-    meta.innerText = r.error ? `Error: ${r.error}` : formatDuration(r.secs);
-    info.appendChild(meta);
-    row.appendChild(info);
-
+    meta.className = 'result-meta';
+    const n = pageCount(r);
+    meta.textContent = r.error
+        ? `Failed: ${r.error}`
+        : `${n ? `${n} page${n === 1 ? '' : 's'} · ` : ''}${formatDuration(r.secs)}`;
+    text.append(name, meta);
+    row.append(mark, text);
     if (r.error) return row;
 
-    const actions = document.createElement('div');
-    actions.className = 'result-row-actions';
-    if (r.textMap) {
+    const actions = document.createElement('span');
+    actions.className = 'result-actions-row';
+    if (n) {
         const viewBtn = document.createElement('button');
-        viewBtn.className = 'btn btn-secondary btn-compact';
+        viewBtn.type = 'button';
+        viewBtn.className = 'btn btn-quiet btn-small';
         viewBtn.innerText = 'View text';
-        viewBtn.onclick = () => openTextDrawer(r.textMap);
+        viewBtn.onclick = () => openTextDrawer(r.textMap, r.name);
         actions.appendChild(viewBtn);
     }
-    const dlBtn = document.createElement('button');
-    dlBtn.className = 'btn btn-primary btn-compact';
-    dlBtn.innerText = 'Download';
-    dlBtn.onclick = () => {
-        const a = document.createElement('a');
-        a.href = r.url;
-        a.download = r.outName;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-    };
-    actions.appendChild(dlBtn);
+    const dl = document.createElement('a');
+    dl.className = 'btn btn-primary btn-small';
+    dl.href = r.url;
+    dl.download = r.outName;
+    dl.innerText = 'Download';
+    actions.appendChild(dl);
     row.appendChild(actions);
     return row;
 }
 
-function openTextDrawer(textMap) {
+const drawerTitle = document.getElementById('drawer-title');
+function openTextDrawer(textMap, fileName) {
+    if (drawerTitle) { drawerTitle.textContent = fileName ? `Text from ${fileName}` : 'Recognized text'; drawerTitle.title = drawerTitle.textContent; }
     textContent.replaceChildren();
     for (const [page, lines] of Object.entries(textMap)) {
         const block = document.createElement('div');
@@ -559,15 +869,19 @@ function openTextDrawer(textMap) {
         label.className = 'page-label';
         label.innerText = `Page ${parseInt(page) + 1}`;
         block.appendChild(label);
-        // textContent assignment keeps OCR output inert —
+        // textContent assignment keeps OCR output inert;
         // recognized text must never parse as markup.
         block.appendChild(document.createTextNode(lines.join('\n')));
         textContent.appendChild(block);
     }
     textPreview.classList.remove('hidden');
+    closePreview.focus();
 }
 
-// Drawer controls (wired once — the drawer is shared across result rows).
+textPreview.addEventListener('click', (e) => { if (e.target === textPreview) textPreview.classList.add('hidden'); });
+textPreview.addEventListener('keydown', (e) => { if (e.key === 'Escape') textPreview.classList.add('hidden'); });
+
+// Drawer controls (wired once; the drawer is shared across result rows).
 if (closePreview) {
     closePreview.onclick = () => textPreview.classList.add('hidden');
 }
@@ -575,9 +889,8 @@ const copyBtn = document.getElementById('copy-text-btn');
 if (copyBtn) {
     copyBtn.onclick = () => {
         navigator.clipboard.writeText(textContent.innerText).then(() => {
-            const original = copyBtn.innerHTML;
-            copyBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Copied`;
-            setTimeout(() => { copyBtn.innerHTML = original; }, 2000);
+            copyBtn.textContent = 'Copied';
+            setTimeout(() => { copyBtn.textContent = 'Copy text'; }, 2000);
         }).catch(err => console.error('Failed to copy text: ', err));
     };
 }
@@ -586,12 +899,8 @@ resetBtn.addEventListener('click', resetUI);
 
 function resetUI() {
     stopTimer();
-    currentFileLabel = '';
     selectedFiles = [];
-    fileInput.value = '';
-    clearDropLoaded();
-    if (readyRow) readyRow.classList.add('hidden');
-    if (fileListEl) fileListEl.replaceChildren();
+    refreshSelection();
     if (resultList) resultList.replaceChildren();
     if (elapsedTimeEl) elapsedTimeEl.innerText = '0.0s';
     resultView.classList.add('hidden');

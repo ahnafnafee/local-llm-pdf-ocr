@@ -1,0 +1,67 @@
+name: Install
+
+# Follows the install paths on every desktop OS and smoke-tests the CLI with
+# scripts/cli_smoke.py: --help, `serve` answering with the dashboard, and a
+# clean error for an unreachable model server. It runs against the source
+# checkout and against the built wheel installed as a uv tool, the way the
+# one-line installers use release assets.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - '.github/workflows/install.yml'
+      - 'scripts/cli_smoke.py'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'src/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    name: Install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No uv cache: a clean install is what this workflow verifies.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Sync dependencies (CLI + web extra)
+        run: uv sync --extra web
+
+      - name: Smoke-test the CLI from the checkout
+        run: uv run --no-project python scripts/cli_smoke.py uv run local-llm-pdf-ocr
+
+      - name: Import the web server
+        run: uv run python -c "from pdf_ocr.server import app; assert app.title"
+
+      # A wheel install resolves without uv.lock and ignores [tool.uv], so it
+      # needs the project's override-dependencies passed explicitly.
+      - name: Install the wheel as a uv tool
+        shell: bash
+        run: |
+          uv build --wheel
+          uv run --no-project python -c "import tomllib; print('\n'.join(tomllib.load(open('pyproject.toml', 'rb'))['tool']['uv']['override-dependencies']))" > "$RUNNER_TEMP/overrides.txt"
+          wheel=$(ls dist/*.whl)
+          uri=$(uv run --no-project python -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve().as_uri())' "$wheel")
+          uv tool install --overrides "$RUNNER_TEMP/overrides.txt" "local-llm-pdf-ocr[web] @ $uri"
+
+      - name: Smoke-test the installed CLI
+        shell: bash
+        run: uv run --no-project python scripts/cli_smoke.py local-llm-pdf-ocr

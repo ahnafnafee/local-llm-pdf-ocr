@@ -1,5 +1,7 @@
 """Native model conventions must not leak into the transport contract."""
 
+import base64
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -159,3 +161,77 @@ def test_paddle_rejects_unlocated_trailing_text():
     polygon = "".join(f"<|LOC_{n}|>" for n in [0, 0, 100, 0, 100, 100, 0, 100])
     with pytest.raises(ValueError, match="trailing text"):
         _parse_paddle_spotting(f"First{polygon}Unlocated second line", 0)
+
+
+@pytest.mark.parametrize("model,profile", [
+    ("oxr", "oxr"), ("SoMarkAI/OXR-1.0", "oxr"), ("cstr/OXR-1.0-GGUF", "oxr"),
+    ("warlockee/oxrl-nips-2026-ckpt-qwen2.5-3b", "generic"), ("boxr-ocr", "generic"),
+])
+def test_oxr_profile_matches_only_oxr_checkpoints(model, profile):
+    assert resolve_profile(model).name == profile
+
+
+def test_oxr_profile_sends_the_native_requests():
+    ocr = OCRProcessor(model="SoMarkAI/OXR-1.0")
+    assert ocr.crop_prompt == "Recognize the content of the image."
+    assert ocr.page_prompt == "Recognize the whole page content of the image."
+    assert ocr.client.image_first and ocr.temperature == 0.0
+    assert ocr.client.generation_options == {"top_p": 1.0}
+
+
+def test_user_profile_file_adds_and_overrides_models(tmp_path, monkeypatch):
+    path = tmp_path / "profiles.json"
+    path.write_text(json.dumps({
+        "my-ocr": {"match": "^acme/", "image_first": True, "crop_prompt": "Read it.",
+                   "sampling": {"top_p": 0.5}},
+        "olmocr": {"match": "olmocr", "temperature": 0.3},
+    }), encoding="utf-8")
+    monkeypatch.setenv("LLM_MODEL_PROFILES_FILE", str(path))
+
+    mine = resolve_profile("ACME/reader-2")
+    assert (mine.name, mine.crop_prompt, mine.sampling) == ("my-ocr", "Read it.", (("top_p", 0.5),))
+    assert resolve_profile("allenai/olmocr-2-7b").temperature == 0.3
+    assert resolve_profile("SoMarkAI/OXR-1.0").name == "oxr"
+
+
+def test_user_profile_file_rejects_unknown_fields(tmp_path, monkeypatch):
+    path = tmp_path / "profiles.json"
+    path.write_text('{"bad": {"temprature": 0.2}}', encoding="utf-8")
+    monkeypatch.setenv("LLM_MODEL_PROFILES_FILE", str(path))
+    with pytest.raises(ValueError, match="temprature"):
+        resolve_profile("anything")
+
+
+def test_glm_ocr_profile_sends_native_prompt_and_vllm_sampling():
+    ocr = OCRProcessor(model="zai-org/GLM-OCR")
+    assert ocr.profile.name == "glm-ocr"
+    assert ocr.page_prompt == ocr.crop_prompt == "Text Recognition:"
+    assert ocr.client.image_first
+    assert ocr.client.generation_options == {"top_k": 1, "repetition_penalty": 1.1}
+
+
+async def test_extension_sampling_travels_in_extra_body():
+    from pdf_ocr.inference import LLMConfig, OpenAICompatibleClient
+    create = AsyncMock(return_value=SimpleNamespace(choices=[SimpleNamespace(
+        finish_reason="stop", message=SimpleNamespace(content="text"))]))
+    sdk = SimpleNamespace(with_options=lambda **_: SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create))))
+    client = OpenAICompatibleClient(
+        LLMConfig(api_base="http://x/v1", model="m"), sdk_client=sdk,
+        generation_options={"top_p": 0.5, "repetition_penalty": 1.1, "top_k": 1})
+    png = base64.b64encode(bytes([0x89]) + b"PNG" + bytes([13, 10, 26, 10]) + bytes(24)).decode()
+    await client.complete("p", png, model="m", timeout=5, max_tokens=8, temperature=0)
+    kwargs = create.await_args.kwargs
+    assert kwargs["top_p"] == 0.5
+    assert kwargs["extra_body"] == {"repetition_penalty": 1.1, "top_k": 1}
+    with pytest.raises(ValueError, match="best_of"):
+        OpenAICompatibleClient(LLMConfig(api_base="http://x/v1", model="m"),
+                               generation_options={"best_of": 2})
+
+
+def test_profile_limits_sit_between_explicit_values_and_defaults():
+    assert OCRProcessor(model="lightonai/LightOnOCR-3-4B").PAGE_TIMEOUT_S == 900
+    assert OCRProcessor(model="lightonai/LightOnOCR-3-4B", page_timeout_s=30).PAGE_TIMEOUT_S == 30
+    assert OCRProcessor(model="other").PAGE_TIMEOUT_S == OCRProcessor.PAGE_TIMEOUT_S
+    assert PromptedGroundedOCR(model="lightonai/LightOnOCR-3-4B").timeout_s == 900
+    assert PromptedGroundedOCR(model="other").timeout_s == 240

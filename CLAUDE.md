@@ -19,6 +19,7 @@ uv run local-llm-pdf-ocr input.pdf --dense-threshold 40                 # auto-m
 uv run local-llm-pdf-ocr input.pdf --api-base http://localhost:11434/v1 --model glm-ocr:latest --max-image-dim 640   # Ollama + GLM-OCR
 uv run local-llm-pdf-ocr input.pdf --grounded --model qwen/qwen3-vl-8b  # grounded path: bbox-native VLM, no Surya
 uv run local-llm-pdf-ocr photo.avif                                     # AVIF input (native via Pillow ≥11.3)
+uv run local-llm-pdf-ocr input.pdf --page-timeout 600 --crop-timeout 120  # longer LLM deadlines for slow GPUs (also --page-max-tokens / --crop-max-tokens)
 uv run local-llm-pdf-ocr input.pdf --no-verify-model                    # skip pre-flight model check (Ollama / non-/v1/models servers)
 uv run local-llm-pdf-ocr input.pdf --format html                        # HTML output with external sidecar JPEGs (auto-named input_ocr.html + input_ocr_p<N>.jpg)
 uv run local-llm-pdf-ocr input.pdf --format html --html-inline-images   # single self-contained HTML (page images as base64 data: URLs)
@@ -28,7 +29,7 @@ uv run local-llm-pdf-ocr input.pdf --format html --html-hover-text        # HTML
 uv run local-llm-pdf-ocr input.pdf --min-box-confidence 0.2               # drop boxes weaker than 20% of each page's best before alignment
 uv run local-llm-pdf-ocr input.pdf out.md                               # Markdown output (extension wins over --format)
 uv run local-llm-pdf-ocr input.pdf -v                                   # verbose debug logging
-uv run uvicorn pdf_ocr.server:app --reload --port 8000        # web UI at http://localhost:8000
+uv run local-llm-pdf-ocr serve                                 # web UI at http://localhost:8000, opens the browser (--port, --host, --no-open, --reload)
 ```
 
 Debug/inspection tools live in `scripts/` (`visualize_bboxes.py`, `debug_alignment.py`, `verify_output.py`, `inspect_pdf.py`, etc.) and are run with `uv run scripts/<name>.py <args>`.
@@ -58,7 +59,7 @@ Fixture axis-order is auto-detected (`src/pdf_ocr/evaluation.py::_detect_bbox_ax
 
 ## Configuration
 
-The endpoint defaults to `http://localhost:1234/v1`; the model defaults to `allenai/olmocr-2-7b` for hybrid/text-only OCR and `qwen/qwen3-vl-8b` for grounded OCR. Override these through `.env`, environment variables, or CLI options `--api-base` / `--model` (explicit options take precedence). A configured `LLM_MODEL` applies to every mode. Any server exposing OpenAI-compatible vision chat completions can be used. `LLMConfig` in `inference.py` is the shared configuration source; `VisionClient` is the injectable transport contract for both OCR paths.
+The endpoint defaults to `http://localhost:1234/v1`; the model defaults to `lightonai/LightOnOCR-3-4B` for every mode (`DEFAULT_MODEL` in `inference.py`). Per-model conventions live in `src/pdf_ocr/core/model_profiles.json` (README: Model profiles). Override these through `.env`, environment variables, or CLI options `--api-base` / `--model` (explicit options take precedence). A configured `LLM_MODEL` applies to every mode. Any server exposing OpenAI-compatible vision chat completions can be used. `LLMConfig` in `inference.py` is the shared configuration source; `VisionClient` is the injectable transport contract for both OCR paths.
 
 ```
 # LLM_API_BASE=http://localhost:1234/v1  # optional endpoint override
@@ -70,7 +71,7 @@ OCR_VERIFY_MODEL=0         # server.py — opt out of pre-flight model check (de
 
 ### Pre-flight model verification (issue #7)
 
-Both entry points verify the advertised model catalog before loading Surya or rendering pages. `ensure_model_available()` delegates to the shared `VisionClient`; missing IDs raise `ModelNotAvailableError`, also exported under the compatibility name `ModelNotLoadedError`. Catalog membership does not imply loaded weights. Disable verification with `--no-verify-model` or `OCR_VERIFY_MODEL=0` (server only) when a server has no usable model catalog. Both entry points close their owned adapters after each run. Injected clients remain caller-owned. Web endpoint overrides never receive the configured endpoint's environment key.
+Both entry points verify the advertised model catalog before loading Surya or rendering pages. `ensure_model_available()` delegates to the shared `VisionClient`; missing IDs raise `ModelNotAvailableError`, also exported under the compatibility name `ModelNotLoadedError`. Catalog membership does not imply loaded weights. Disable verification with `--no-verify-model` or `OCR_VERIFY_MODEL=0` (server only) when a server has no usable model catalog. The same catalog sets the default page-image size: when `--max-image-dim` (web: *Max image dim*) is unset, `resolve_max_image_dim()` caps the profile's `max_image_dim` so the image (28×28 px per token), the page output budget and a 512-token prompt reserve fit the advertised window (`max_model_len` / `max_input_tokens` / `context_length`); without one the profile size stands. Both entry points close their owned adapters after each run. Injected clients remain caller-owned. Web endpoint overrides never receive the configured endpoint's environment key.
 
 ## Architecture
 
@@ -108,7 +109,7 @@ Hybrid-path pages that look like camera captures (convex page outline covering 1
 
 Local VLMs occasionally fall into runaway-generation loops on dense or unusual pages. Without bounds the openai client default-waits 600s before erroring, so the pipeline appears to hang. Three layered defenses:
 
-- **Token / time caps**: page calls are capped at `PAGE_MAX_TOKENS=6144` / `PAGE_TIMEOUT_S=240`; crop calls at `CROP_MAX_TOKENS=256` / `CROP_TIMEOUT_S=60`. Set per-call via `client.with_options(timeout=...)` plus `max_tokens=...`.
+- **Token / time caps**: page calls default to `PAGE_MAX_TOKENS=6144` / `PAGE_TIMEOUT_S=240`; crop calls to `CROP_MAX_TOKENS=256` / `CROP_TIMEOUT_S=60`. Override per run with `OCRProcessor(page_timeout_s=, page_max_tokens=, crop_timeout_s=, crop_max_tokens=)` (None keeps the default; instance attributes shadow the class constants), CLI `--page-timeout` / `--page-max-tokens` / `--crop-timeout` / `--crop-max-tokens`, or the web form fields of the same names (blank = default; the server rejects non-positive values and caps them at 3600 s / 65536 / 3600 s / 8192). Grounded mode receives the page values as `timeout_s` / `max_tokens`.
 - **Runaway-repetition stripper** (`_strip_runaway_repetition`): caps any single response line at 20 occurrences. Admits legitimate repeated structure (HTML table rows, separators) while clipping "(6) result" × 869-style loops. Logs a warning naming the worst offender so the user knows to lower `--max-image-dim` or swap `--model`.
 - **Pangram / placeholder filter**: crop responses containing `_HALLUCINATION_PATTERNS` ("the quick brown fox jumps over the lazy dog", "lorem ipsum") are dropped to empty strings. Defense in depth for crops that pass the blank check but still confuse the model.
 

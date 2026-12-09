@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import asyncio
+import math
 import os
 import time
 from dataclasses import dataclass, field
@@ -122,6 +123,41 @@ async def ensure_model_available(client: VisionClient, model: str) -> None:
         )
 
 
+_STANDARD_SAMPLING = {"top_p", "presence_penalty", "frequency_penalty", "seed"}
+# Not in the OpenAI schema; vLLM, SGLang and llama.cpp read them from the request body.
+_EXTENSION_SAMPLING = {"top_k", "min_p", "repetition_penalty"}
+# Context fields servers add to /v1/models entries: vLLM, LiteLLM, OpenRouter.
+_CONTEXT_FIELDS = ("max_model_len", "max_input_tokens", "context_length")
+# shortcut: assumes 28x28 px per visual token (Qwen-VL, Pixtral and PaddleOCR-VL
+# encoders); a model with denser tokens needs an explicit --max-image-dim.
+_PIXELS_PER_IMAGE_TOKEN = 28 * 28
+_PROMPT_RESERVE_TOKENS = 512
+MIN_IMAGE_DIM = 256
+
+
+def image_dim_for_context(context_tokens: int, output_tokens: int, preferred: int) -> int:
+    """Largest longest-edge size <= preferred whose square image fits the window."""
+    budget = context_tokens - output_tokens - _PROMPT_RESERVE_TOKENS
+    fit = math.isqrt(max(budget, 0) * _PIXELS_PER_IMAGE_TOKEN) // 64 * 64
+    return max(MIN_IMAGE_DIM, min(preferred, fit))
+
+
+async def resolve_max_image_dim(
+    client: VisionClient, model: str, *, requested: int | None,
+    preferred: int, output_tokens: int,
+) -> int:
+    """Explicit sizes win; otherwise cap the profile size by the advertised window.
+
+    Clients without context discovery, and servers that do not advertise a
+    window, keep the profile size.
+    """
+    if requested is not None:
+        return requested
+    context_window = getattr(client, "context_window", None)
+    tokens = await context_window(model) if context_window else None
+    return image_dim_for_context(tokens, output_tokens, preferred) if tokens else preferred
+
+
 def _image_mime_type(image_base64: str) -> str:
     """Match the data URL to the encoded bytes, including legacy PNG callers."""
     header = base64.b64decode(image_base64[:32])
@@ -150,9 +186,10 @@ class OpenAICompatibleClient:
         # Standard, optional sampling settings. Request identity and budgets
         # remain controlled by complete(), including for injected SDK clients.
         self.generation_options = dict(generation_options or {})
-        allowed = {"top_p", "presence_penalty", "frequency_penalty", "seed"}
-        if self.generation_options.keys() - allowed:
-            raise ValueError("Unsupported generation option; use standard sampling settings.")
+        unknown = self.generation_options.keys() - _STANDARD_SAMPLING - _EXTENSION_SAMPLING
+        if unknown:
+            raise ValueError(f"Unsupported generation option(s) {sorted(unknown)}; "
+                             "use standard or vLLM-style sampling settings.")
 
     def _get_client(self):
         if self._client is None:
@@ -212,7 +249,10 @@ class OpenAICompatibleClient:
             response = await asyncio.wait_for(
                 self._get_client().with_options(timeout=timeout, max_retries=0).chat.completions.create(
                     model=model, temperature=temperature, max_tokens=max_tokens,
-                    **self.generation_options,
+                    **{k: v for k, v in self.generation_options.items() if k in _STANDARD_SAMPLING},
+                    **({"extra_body": extensions} if (extensions := {
+                        k: v for k, v in self.generation_options.items()
+                        if k in _EXTENSION_SAMPLING}) else {}),
                     **({"response_format": response_format} if response_format else {}),
                     messages=[{
                         "role": "user",
@@ -263,6 +303,22 @@ class OpenAICompatibleClient:
                 f"{type(exc).__name__}: {exc}. Check the endpoint and LLM_API_KEY. "
                 "If the server lacks /models, use --no-verify-model and specify --model."
             ) from exc
+
+    async def context_window(self, model: str) -> int | None:
+        """Advertised context tokens for `model`, or None when unavailable."""
+        try:
+            # One short attempt: the lookup only refines a default.
+            page = await self._get_client().with_options(timeout=10.0, max_retries=0).models.list()
+        except Exception:
+            return None
+        for entry in page.data:
+            if entry.id.lower() == model.lower():
+                info = entry.model_dump()
+                for name in _CONTEXT_FIELDS:
+                    value = info.get(name)
+                    if isinstance(value, int) and value > 0:
+                        return value
+        return None
 
     async def aclose(self) -> None:
         if self._owns_client and self._client is not None:

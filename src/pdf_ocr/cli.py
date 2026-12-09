@@ -13,6 +13,8 @@ import sys
 import time
 from pathlib import Path
 
+from pdf_ocr.core.profiles import profile_names
+
 from rich.console import Console
 from rich.progress import (
     BarColumn,
@@ -24,12 +26,27 @@ from rich.progress import (
 )
 
 
+def _positive(cast):
+    """argparse type: a number of type ``cast`` that is greater than zero."""
+    def parse(raw: str):
+        try:
+            value = cast(raw)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"expected a {cast.__name__}, got {raw!r}")
+        if not 0 < value < float("inf"):  # rejects NaN and inf too
+            raise argparse.ArgumentTypeError(f"must be a finite number greater than 0, got {raw!r}")
+        return value
+    parse.__name__ = cast.__name__
+    return parse
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="OCR with Local LLM - turn scanned PDFs or raw images into searchable PDFs.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
+  %(prog)s serve                          # Open the web dashboard (--port, --host, --no-open)
   %(prog)s input.pdf output_ocr.pdf
   %(prog)s scan.png                       # Image input - auto-generates scan_ocr.pdf
   %(prog)s pages.tiff                     # Multi-frame TIFF - one output page per frame
@@ -61,7 +78,7 @@ Examples:
     parser.add_argument("--pages", help="Page range to process, e.g., '1-3,5' (default: all)")
     parser.add_argument(
         "--model-profile", default=None,
-        choices=("auto", "generic", "olmocr", "qwen3-vl", "qwen3.5", "lightonocr-3", "paddleocr-vl"),
+        choices=("auto", *profile_names()),
         help="Model prompt/output conventions; auto detects known model IDs. "
              "Use an explicit profile for server aliases (or set LLM_MODEL_PROFILE).",
     )
@@ -80,9 +97,10 @@ Examples:
         help="Skip per-box crop re-OCR for low-confidence boxes (faster, less accurate on complex layouts)",
     )
     parser.add_argument(
-        "--max-image-dim", type=int, default=2048,
-        help="Longest-edge px cap for page images sent to the LLM (default: 2048). "
-             "Drop to ~640 for small local VLMs like GLM-OCR:1.1B that crash on larger inputs.",
+        "--max-image-dim", type=_positive(int), default=None,
+        help="Longest-edge px cap for page images sent to the LLM. Default: the model "
+             "profile's size (1024; 2048 for LightOnOCR-3), reduced to fit the context "
+             "window the server advertises. Set ~640 for small VLMs like GLM-OCR:1.1B.",
     )
     parser.add_argument(
         "--dense-threshold", type=int, default=60,
@@ -188,6 +206,16 @@ Examples:
              "Selection and search behave the same with or without the "
              "flag.",
     )
+    for flag, cast, default, what in (
+        ("--page-timeout", float, 240, "Seconds allowed per full-page LLM call (grounded: per page, including recovery)"),
+        ("--page-max-tokens", int, 6144, "Output token cap per full-page LLM call"),
+        ("--crop-timeout", float, 60, "Seconds allowed per crop/region LLM call"),
+        ("--crop-max-tokens", int, 256, "Output token cap per crop/region LLM call"),
+    ):
+        parser.add_argument(
+            flag, type=_positive(cast), default=None, metavar=cast.__name__.upper(),
+            help=f"{what} (default: {default}). Raise the timeouts on slow GPUs.",
+        )
     parser.add_argument("--api-base", help="OpenAI-compatible API base URL (or set LLM_API_BASE)")
     parser.add_argument("--model", help="Vision model ID served by the endpoint (or set LLM_MODEL)")
     parser.add_argument(
@@ -271,15 +299,20 @@ async def run(args: argparse.Namespace, console: Console) -> None:
             max_image_dim=args.max_image_dim, dpi=args.dpi,
             concurrency=args.concurrency,
             **({"profile": args.model_profile} if args.model_profile else {}),
+            **({"timeout_s": args.page_timeout} if args.page_timeout else {}),
+            **({"max_tokens": args.page_max_tokens} if args.page_max_tokens else {}),
         )
     else:
         backend = OCRProcessor(api_base=args.api_base, model=args.model,
+                               page_timeout_s=args.page_timeout, page_max_tokens=args.page_max_tokens,
+                               crop_timeout_s=args.crop_timeout, crop_max_tokens=args.crop_max_tokens,
                                **({"profile": args.model_profile} if args.model_profile else {}))
 
     try:
         # Validate configuration and model availability before loading Surya.
         if args.verify_model:
             await backend.ensure_model_available()
+        args.max_image_dim = await backend.fit_image_dim(args.max_image_dim)
         pipeline = OCRPipeline(
             aligner=HybridAligner() if not (args.text_only or is_grounded) else None,
             ocr_processor=None if is_grounded else backend,
@@ -335,8 +368,26 @@ async def _run_pipeline(args, console, pipeline, output_path) -> None:
     )
 
 
-def main() -> None:
-    args = build_parser().parse_args()
+def _serve(argv: list[str]) -> None:
+    try:
+        from pdf_ocr.server import main as serve
+    except ModuleNotFoundError as exc:
+        if exc.name and exc.name.split(".")[0] in {"fastapi", "uvicorn", "starlette", "multipart", "python_multipart"}:
+            Console(stderr=True).print(
+                "The dashboard needs the web extra. Reinstall with the one-line installer, "
+                "or run: uv tool install 'local-llm-pdf-ocr[web]'", markup=False)
+            sys.exit(1)
+        raise
+    serve(argv, prog="local-llm-pdf-ocr serve", open_browser=True)
+
+
+def main(argv: list[str] | None = None) -> None:
+    argv = sys.argv[1:] if argv is None else argv
+    # `serve` opens the dashboard; a file that happens to be named "serve" is still OCR input.
+    if argv[:1] == ["serve"] and not Path("serve").exists():
+        _serve(argv[1:])
+        return
+    args = build_parser().parse_args(argv)
     configure_logging(args.verbose, args.quiet)
     console = Console(quiet=args.quiet)
     try:

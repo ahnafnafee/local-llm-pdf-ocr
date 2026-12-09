@@ -4,159 +4,174 @@
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>Local LLM PDF OCR</title>
+        <link rel="icon" href="/static/logo.svg" type="image/svg+xml" />
         <link rel="stylesheet" href="/static/style.css" />
     </head>
     <body>
-        <header class="topbar">
-            <div class="wordmark">
-                <span class="wordmark-badge">OCR</span>
-                <span class="wordmark-text">local-llm-pdf-ocr</span>
-            </div>
-            <button id="theme-btn" class="icon-btn" aria-label="Toggle color theme">
-                <svg id="moon-icon" width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"
-                        d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
-                </svg>
-                <svg id="sun-icon" class="hidden" width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"
-                        d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
-                </svg>
-            </button>
-        </header>
-
-        <main class="bench">
-            <div class="brand reveal">
-                <h1>Searchable PDFs from scans.</h1>
-                <p>
-                    Layout detection and a vision model read every page, then an
-                    invisible text layer is placed under the original image.
-                    Recognition uses your configured vision server; choose a local
-                    endpoint to keep document processing on this machine.
-                </p>
-            </div>
+        <div class="shell">
+            <header class="topbar">
+                <a class="wordmark" href="/" aria-label="local-llm-pdf-ocr home">
+                    <img src="/static/logo.svg" width="34" height="34" alt="" />
+                    <span>local-llm-pdf-ocr</span>
+                </a>
+                <div class="topbar-tools">
+                    <span class="endpoint-pill" title="Selected vision model server">Server <b id="endpoint-host">checking…</b></span>
+                    <button id="theme-btn" class="round-btn" type="button" aria-label="Toggle color theme">
+                        <svg id="moon-icon" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+                        </svg>
+                        <svg id="sun-icon" class="hidden" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24" aria-hidden="true">
+                            <circle cx="12" cy="12" r="4" />
+                            <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+                        </svg>
+                    </button>
+                </div>
+            </header>
 
             <!-- Upload View -->
-            <section id="upload-view" class="reveal reveal-2">
-                <div class="drop-zone" id="drop-zone" role="button" tabindex="0"
-                     aria-label="Choose a PDF or image, or drop it here">
-                    <span class="mark mark-tl" aria-hidden="true"></span>
-                    <span class="mark mark-tr" aria-hidden="true"></span>
-                    <span class="mark mark-bl" aria-hidden="true"></span>
-                    <span class="mark mark-br" aria-hidden="true"></span>
-                    <div class="drop-content">
-                        <div class="drop-glyph" aria-hidden="true">
-                            <svg width="30" height="30" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
-                                    d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                            </svg>
-                        </div>
-                        <p class="drop-title">Drop files on the bed</p>
-                        <p class="drop-sub">PDFs or images — JPG · PNG · TIFF · WebP · AVIF · BMP — one or many</p>
-                    </div>
-                    <input type="file" id="file-input"
-                           accept=".pdf,.jpg,.jpeg,.png,.bmp,.webp,.tif,.tiff,.avif,application/pdf,image/*"
-                           multiple hidden />
+            <section id="upload-view">
+                <div class="intro">
+                    <h1>Searchable PDFs from scans.</h1>
+                    <p>
+                        A layout detector boxes every region, your vision model reads
+                        the page, and the text is placed invisibly under the original
+                        image. Point it at a local endpoint and the pages never leave
+                        this machine.
+                    </p>
                 </div>
 
-                <div id="ready-row" class="ready-row hidden reveal reveal-3">
-                    <div id="file-list" class="file-list" aria-label="Selected files"></div>
-                    <button id="start-btn" class="btn btn-primary">Run OCR</button>
-                </div>
-
-                <div class="config reveal reveal-3">
-                    <!-- Engine -->
-                    <div class="cfg-row">
-                        <span class="micro-label">Engine</span>
-                        <div class="segmented" role="group" aria-label="OCR engine" id="engine-group">
-                            <button type="button" data-engine="hybrid" aria-pressed="true">Hybrid</button>
-                            <button type="button" data-engine="grounded" aria-pressed="false">Grounded</button>
-                            <button type="button" data-engine="text" aria-pressed="false">Text&nbsp;only</button>
-                        </div>
-                        <p class="engine-desc" id="engine-desc"></p>
-                    </div>
-
-                    <!-- Model -->
-                    <div class="cfg-row">
-                        <span class="micro-label">Model</span>
-                        <div class="cfg-inline">
-                            <input class="grow" type="text" id="model-input" list="model-list"
-                                   placeholder="model name (from .env if blank)" autocomplete="off"
-                                   aria-label="LLM model" />
-                            <datalist id="model-list"></datalist>
-                            <button class="btn btn-secondary btn-compact" type="button" id="refresh-models"
-                                    title="Re-query loaded models from the endpoint">↻ Refresh</button>
-                        </div>
-                        <span class="micro-label status-line">
-                            <span class="dot" id="model-dot" aria-hidden="true"></span>
-                            <span id="model-status">Querying endpoint…</span>
-                        </span>
-                    </div>
-
-                    <!-- Output -->
-                    <div class="cfg-row">
-                        <span class="micro-label">Output format</span>
-                        <div class="cfg-inline">
-                            <select id="format-select" class="format-select">
-                                <option value="pdf">Searchable PDF</option>
-                                <option value="html">HTML overlay</option>
-                                <option value="md">Markdown text</option>
-                                <option value="txt">Plain text</option>
-                            </select>
-                            <span class="micro-label format-note" id="format-note"></span>
-                        </div>
-                    </div>
-
-                    <!-- Advanced -->
-                    <details class="advanced">
-                        <summary>
-                            <span>Advanced options</span>
-                            <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none"
-                                 stroke="currentColor" stroke-width="2" aria-hidden="true">
-                                <polyline points="9 6 15 12 9 18" />
-                            </svg>
-                        </summary>
-                        <div class="advanced-body">
-                            <!-- Common -->
-                            <div class="opt-group" data-engine="all">
-                                <span class="micro-label opt-group-title">Common</span>
-                                <div class="opt-grid">
-                                    <div class="opt">
-                                        <label class="micro-label" for="opt-dpi">DPI</label>
-                                        <input type="number" id="opt-dpi" value="200" min="72" max="600" />
-                                        <span class="opt-hint">raster resolution · default 200</span>
-                                    </div>
-                                    <div class="opt">
-                                        <label class="micro-label" for="opt-pages">Pages</label>
-                                        <input type="text" id="opt-pages" value="" placeholder="all — e.g. 1-3,5" />
-                                        <span class="opt-hint">blank = every page</span>
-                                    </div>
-                                    <div class="opt">
-                                        <label class="micro-label" for="opt-concurrency">Concurrency</label>
-                                        <input type="number" id="opt-concurrency" value="2" min="1" max="16" />
-                                        <span class="opt-hint">parallel LLM calls · default 2</span>
-                                    </div>
-                                    <div class="opt">
-                                        <label class="micro-label" for="opt-max-dim">Max image dim</label>
-                                        <input type="number" id="opt-max-dim" value="2048" min="256" max="4096" />
-                                        <span class="opt-hint">longest edge px · 640 for tiny VLMs</span>
-                                    </div>
-                                </div>
-                                <div class="opt-check">
-                                    <input type="checkbox" id="opt-verify" checked />
-                                    <label for="opt-verify" title="Check that the endpoint advertises this model. This does not require weights to be loaded in memory. Untick for servers without a model catalog.">Verify model availability before running</label>
-                                </div>
+                <div class="bench">
+                    <section class="bed" aria-label="Files to process">
+                        <div class="drop-zone" id="drop-zone" role="button" tabindex="0"
+                             aria-label="Choose PDFs or images, or drop them here">
+                            <div class="drop-glyph" aria-hidden="true">
+                                <svg width="84" height="104" viewBox="0 0 84 104" fill="none">
+                                    <rect x="1" y="1" width="82" height="102" rx="6" class="sheet" />
+                                    <g class="boxes"><rect x="12" y="14" width="44" height="9" rx="2" /><rect x="12" y="32" width="60" height="26" rx="2" /><rect x="12" y="66" width="60" height="9" rx="2" /><rect x="12" y="82" width="34" height="9" rx="2" /></g>
+                                    <g class="lines"><path d="M15 18.5h38M15 38h54M15 45h54M15 52h40M15 70.5h54M15 86.5h28" /></g>
+                                </svg>
                             </div>
+                            <p class="drop-title">Lay pages on the glass</p>
+                            <p class="drop-sub">Drop PDFs or images here, or choose files. JPG, PNG, TIFF, WebP, AVIF and BMP work, one file or many.</p>
+                            <span class="btn btn-outline" aria-hidden="true">Choose files</span>
+                        </div>
 
-                            <!-- Endpoint -->
-                            <div class="opt-group" data-engine="all">
-                                <span class="micro-label opt-group-title">LLM endpoint</span>
-                                <div class="opt opt-wide">
-                                    <label class="micro-label" for="opt-api-base">API base URL</label>
-                                    <input type="text" id="opt-api-base" value="" placeholder="http://localhost:1234/v1" />
-                                    <span class="opt-hint">OpenAI-compatible /v1 base · overrides .env · refreshes models on change</span>
+                        <div id="ready-row" class="file-panel hidden">
+                            <div class="file-panel-head">
+                                <h2 id="file-count">Files on the glass</h2>
+                                <button type="button" class="btn btn-outline btn-small" id="add-files">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                                    Add files
+                                </button>
+                            </div>
+                            <ul id="file-list" class="file-list" aria-label="Selected files"></ul>
+                            <div class="drop-more" id="drop-more">Drop more pages here to add them</div>
+                        </div>
+
+                        <input type="file" id="file-input"
+                               accept=".pdf,.jpg,.jpeg,.png,.bmp,.webp,.tif,.tiff,.avif,application/pdf,image/*"
+                               multiple hidden />
+                    </section>
+
+                    <section class="card settings" aria-label="Run settings">
+                        <div class="card-head">
+                            <span class="eyebrow">Run settings</span>
+                        </div>
+
+                        <div class="field">
+                            <span class="field-num">01</span>
+                            <div class="field-body">
+                                <span class="field-label" id="engine-label">Engine</span>
+                                <div class="segmented" role="group" aria-labelledby="engine-label" id="engine-group">
+                                    <button type="button" data-engine="hybrid" aria-pressed="true">Hybrid</button>
+                                    <button type="button" data-engine="grounded" aria-pressed="false">Grounded</button>
+                                    <button type="button" data-engine="text" aria-pressed="false">Text only</button>
                                 </div>
-                                <div class="opt opt-wide">
-                                    <label class="micro-label" for="opt-model-profile">Model preset</label>
+                                <p class="field-help" id="engine-desc"></p>
+                            </div>
+                        </div>
+
+                        <div class="field">
+                            <span class="field-num">02</span>
+                            <div class="field-body">
+                                <label class="field-label" for="server-select">Server</label>
+                                <div class="inline">
+                                    <select id="server-select"><button type="button"><selectedcontent></selectedcontent></button></select>
+                                    <button class="square-btn" type="button" id="manage-servers"
+                                            aria-label="Manage servers" title="Add, edit or remove servers">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                                    </button>
+                                </div>
+                                <label class="field-label field-label-gap" for="model-select">Model</label>
+                                <div class="inline">
+                                    <select id="model-select" hidden><button type="button"><selectedcontent></selectedcontent></button></select>
+                                    <input type="text" id="model-input" class="model-other" aria-label="Model name"
+                                           placeholder="Type a model name" autocomplete="off" />
+                                    <button class="square-btn" type="button" id="refresh-models"
+                                            aria-label="Refresh model list" title="Re-query models from the endpoint">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" /></svg>
+                                    </button>
+                                </div>
+                                <span class="field-help status-line">
+                                    <span class="dot" id="model-dot" aria-hidden="true"></span>
+                                    <span id="model-status">Querying endpoint…</span>
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="field">
+                            <span class="field-num">03</span>
+                            <div class="field-body">
+                                <label class="field-label" for="format-select">Output</label>
+                                <select id="format-select">
+                                    <option value="pdf">Searchable PDF</option>
+                                    <option value="html">HTML overlay</option>
+                                    <option value="md">Markdown text</option>
+                                    <option value="txt">Plain text</option>
+                                </select>
+                                <span class="field-help" id="format-note"></span>
+                            </div>
+                        </div>
+
+                        <button type="button" class="advanced-toggle" id="advanced-toggle"
+                                aria-expanded="false" aria-controls="advanced">
+                            <span>
+                                <span class="field-label">Advanced options</span>
+                                <span class="field-help">Pages, DPI, limits and tuning.</span>
+                            </span>
+                            <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+                        </button>
+
+                        <div class="run">
+                            <button id="start-btn" class="btn btn-primary btn-large" type="button" disabled>Run OCR</button>
+                            <span class="field-help" id="start-hint">Add at least one file to start.</span>
+                        </div>
+                    </section>
+
+                    <section class="card advanced hidden" id="advanced" aria-label="Advanced options">
+                        <div class="card-head">
+                            <span class="eyebrow">Advanced options</span>
+                            <span class="field-help">Blank fields use the default shown in grey.</span>
+                        </div>
+                        <div class="advanced-body">
+                            <fieldset class="opt-group" data-engine="all">
+                                <legend>Common</legend>
+                                <div class="opt-grid">
+                                    <label for="opt-pages">Pages</label>
+                                    <input type="text" id="opt-pages" value="" placeholder="all, e.g. 1-3,5" />
+                                    <label for="opt-dpi">DPI</label>
+                                    <input type="number" id="opt-dpi" value="200" min="72" max="600" />
+                                    <label for="opt-concurrency">Concurrency</label>
+                                    <input type="number" id="opt-concurrency" value="2" min="1" max="16" />
+                                    <label for="opt-max-dim">Max image dim (px)</label>
+                                    <input type="number" id="opt-max-dim" placeholder="Auto" min="256" max="4096" title="Blank fits the model's context window. Use 640 for tiny VLMs." />
+                                </div>
+                            </fieldset>
+
+                            <fieldset class="opt-group" data-engine="all">
+                                <legend>Model handling</legend>
+                                <div class="opt-stack">
+                                    <label for="opt-model-profile">Model preset</label>
                                     <select id="opt-model-profile">
                                         <option value="">Auto / server default</option>
                                         <option value="generic">Generic vision model</option>
@@ -165,142 +180,157 @@
                                         <option value="qwen3.5">Qwen3.5</option>
                                         <option value="lightonocr-3">LightOnOCR-3</option>
                                         <option value="paddleocr-vl">PaddleOCR-VL</option>
+                                        <option value="oxr">SoMark OXR</option>
+                                        <option value="glm-ocr">GLM-OCR</option>
                                     </select>
-                                    <span class="opt-hint">Choose a preset when your server gives the model a custom name.</span>
+                                    <label class="check" title="Check that the endpoint advertises this model. This does not require weights to be loaded in memory. Untick for servers without a model catalog.">
+                                        <input type="checkbox" id="opt-verify" checked />
+                                        Verify the model is listed before running
+                                    </label>
                                 </div>
-                            </div>
+                            </fieldset>
 
-                            <!-- Hybrid tuning -->
-                            <div class="opt-group" data-engine="hybrid">
-                                <span class="micro-label opt-group-title">Hybrid tuning</span>
-                                <div class="opt-check">
-                                    <input type="checkbox" id="opt-refine" checked />
-                                    <label for="opt-refine">Crop-refine boxes the aligner left empty</label>
-                                </div>
+                            <fieldset class="opt-group" data-engine="all">
+                                <legend>LLM limits</legend>
                                 <div class="opt-grid">
-                                    <div class="opt">
-                                        <label class="micro-label" for="opt-dense-mode">Dense mode</label>
-                                        <select id="opt-dense-mode">
-                                            <option value="auto">auto</option>
-                                            <option value="always">always</option>
-                                            <option value="never">never</option>
-                                        </select>
-                                        <span class="opt-hint">per-box OCR on dense pages</span>
-                                    </div>
-                                    <div class="opt">
-                                        <label class="micro-label" for="opt-dense-threshold">Dense threshold</label>
-                                        <input type="number" id="opt-dense-threshold" value="60" min="1" />
-                                        <span class="opt-hint">boxes/page to trigger auto</span>
-                                    </div>
-                                    <div class="opt">
-                                        <label class="micro-label" for="opt-preprocess">Preprocess</label>
-                                        <select id="opt-preprocess">
-                                            <option value="auto">auto</option>
-                                            <option value="always">always</option>
-                                            <option value="never">never</option>
-                                        </select>
-                                        <span class="opt-hint">photo rectification</span>
-                                    </div>
-                                    <div class="opt">
-                                        <label class="micro-label" for="opt-min-conf">Min box confidence</label>
-                                        <input type="text" id="opt-min-conf" value="" placeholder="keep all" />
-                                        <span class="opt-hint">0–1 · drop weak boxes</span>
-                                    </div>
+                                    <label for="opt-page-timeout">Page timeout (s)</label>
+                                    <input type="number" id="opt-page-timeout" value="" placeholder="240" min="1" max="3600" />
+                                    <label for="opt-page-max-tokens">Page max tokens</label>
+                                    <input type="number" id="opt-page-max-tokens" value="" placeholder="6144" min="1" max="65536" />
+                                    <label for="opt-crop-timeout">Crop timeout (s)</label>
+                                    <input type="number" id="opt-crop-timeout" value="" placeholder="60" min="1" max="3600" />
+                                    <label for="opt-crop-max-tokens">Crop max tokens</label>
+                                    <input type="number" id="opt-crop-max-tokens" value="" placeholder="256" min="1" max="8192" />
                                 </div>
-                            </div>
+                            </fieldset>
 
-                            <!-- HTML overlay -->
-                            <div class="opt-group" data-format="html">
-                                <span class="micro-label opt-group-title">HTML overlay</span>
+                            <fieldset class="opt-group" data-engine="hybrid">
+                                <legend>Hybrid tuning</legend>
                                 <div class="opt-grid">
-                                    <div class="opt">
-                                        <label class="micro-label" for="opt-html-mode">Sizing mode</label>
-                                        <select id="opt-html-mode">
-                                            <option value="scaled">scaled</option>
-                                            <option value="letter-spacing">letter-spacing</option>
-                                            <option value="full-height">full-height</option>
-                                        </select>
-                                        <span class="opt-hint">span fit strategy</span>
-                                    </div>
+                                    <label class="check span">
+                                        <input type="checkbox" id="opt-refine" checked />
+                                        Re-read boxes the aligner left empty
+                                    </label>
+                                    <label for="opt-dense-mode">Dense mode</label>
+                                    <select id="opt-dense-mode">
+                                        <option value="auto">auto</option>
+                                        <option value="always">always</option>
+                                        <option value="never">never</option>
+                                    </select>
+                                    <label for="opt-dense-threshold">Dense threshold (boxes)</label>
+                                    <input type="number" id="opt-dense-threshold" value="60" min="1" />
+                                    <label for="opt-preprocess">Photo preprocess</label>
+                                    <select id="opt-preprocess">
+                                        <option value="auto">auto</option>
+                                        <option value="always">always</option>
+                                        <option value="never">never</option>
+                                    </select>
+                                    <label for="opt-min-conf">Min box confidence</label>
+                                    <input type="text" id="opt-min-conf" value="" placeholder="keep all" />
                                 </div>
-                                <div class="opt-check">
-                                    <input type="checkbox" id="opt-invert-dark" />
-                                    <label for="opt-invert-dark">Invert page images in dark mode</label>
+                            </fieldset>
+
+                            <fieldset class="opt-group" data-format="html">
+                                <legend>HTML overlay</legend>
+                                <div class="opt-grid">
+                                    <label for="opt-html-mode">Sizing mode</label>
+                                    <select id="opt-html-mode">
+                                        <option value="scaled">scaled</option>
+                                        <option value="letter-spacing">letter-spacing</option>
+                                        <option value="full-height">full-height</option>
+                                    </select>
+                                    <label class="check span">
+                                        <input type="checkbox" id="opt-invert-dark" />
+                                        Invert page images in dark mode
+                                    </label>
+                                    <label class="check span">
+                                        <input type="checkbox" id="opt-hover-text" />
+                                        Reveal OCR text on hover
+                                    </label>
                                 </div>
-                                <div class="opt-check">
-                                    <input type="checkbox" id="opt-hover-text" />
-                                    <label for="opt-hover-text">Reveal OCR text on hover</label>
-                                </div>
-                                <span class="opt-hint">Page images are embedded inline for web downloads (single self-contained file).</span>
-                            </div>
+                                <span class="field-help">Web downloads embed page images, so the HTML is one self-contained file.</span>
+                            </fieldset>
                         </div>
-                    </details>
+                    </section>
                 </div>
             </section>
 
             <!-- Processing View -->
             <section id="process-view" class="hidden">
-                <div class="readout">
-                    <div class="readout-head">
-                        <h3 id="status-text">Starting…</h3>
-                        <span class="readout-meta">
-                            <span id="elapsed-time" class="readout-elapsed">0.0s</span>
-                            <span id="sub-status" class="readout-pct">0%</span>
-                        </span>
-                    </div>
-                    <div class="progress-track" role="progressbar" aria-label="Processing progress">
-                        <div id="progress-bar" class="progress-fill"></div>
-                    </div>
-                    <p class="readout-note">
-                        Pages are rasterized, boxed, and read locally — large or
-                        dense documents take longer.
-                    </p>
+                <div class="bench">
+                    <section class="bed bed-page" aria-hidden="true">
+                        <svg class="page-sketch" viewBox="0 0 420 543">
+                            <rect x="0.5" y="0.5" width="419" height="542" rx="8" class="sheet" />
+                            <g class="lines">
+                                <path d="M44 54h180M44 98h330M44 114h330M44 130h330M44 146h250M44 186h150M226 186h150M44 202h150M226 202h150M44 218h150M226 218h120M44 234h110M44 280h330M44 296h330M44 312h300M44 356h96M160 356h96M276 356h96M44 380h96M160 380h96M276 380h96M44 404h96M160 404h96M276 404h96M44 452h330M44 468h200" />
+                            </g>
+                            <g class="boxes">
+                                <rect x="36" y="44" width="196" height="20" rx="3" /><rect x="36" y="88" width="346" height="68" rx="3" />
+                                <rect x="36" y="176" width="166" height="68" rx="3" /><rect x="218" y="176" width="166" height="52" rx="3" />
+                                <rect x="36" y="270" width="346" height="52" rx="3" />
+                                <rect x="36" y="346" width="112" height="68" rx="3" /><rect x="152" y="346" width="112" height="68" rx="3" /><rect x="268" y="346" width="112" height="68" rx="3" />
+                                <rect x="36" y="442" width="346" height="36" rx="3" />
+                            </g>
+                            <rect class="scanline" x="0" y="0" width="420" height="2" />
+                        </svg>
+                    </section>
+
+                    <section class="card" aria-label="Progress">
+                        <div class="card-head card-head-tall">
+                            <span class="eyebrow" id="progress-count">Processing</span>
+                            <h2 id="progress-file" class="progress-file">Starting…</h2>
+                            <div class="progress-track" role="progressbar" aria-label="Processing progress"
+                                 aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-track">
+                                <div id="progress-bar" class="progress-fill"></div>
+                            </div>
+                            <div class="readout">
+                                <span id="status-text" aria-live="polite">Starting…</span>
+                                <span class="readout-nums"><span id="elapsed-time">0.0s</span><span id="sub-status">0%</span></span>
+                            </div>
+                        </div>
+                        <ol class="stages" id="stage-list">
+                            <li data-stage="convert"><span class="stage-dot"><span class="stage-n">1</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg></span><span class="stage-text"><b>Convert</b><span class="stage-detail">Rasterize the pages</span></span></li>
+                            <li data-stage="detect"><span class="stage-dot"><span class="stage-n">2</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg></span><span class="stage-text"><b>Detect</b><span class="stage-detail">Box every text region</span></span></li>
+                            <li data-stage="ocr"><span class="stage-dot"><span class="stage-n">3</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg></span><span class="stage-text"><b>Read</b><span class="stage-detail">The model reads each page</span></span></li>
+                            <li data-stage="refine"><span class="stage-dot"><span class="stage-n">4</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg></span><span class="stage-text"><b>Refine</b><span class="stage-detail">Re-read boxes left empty</span></span></li>
+                            <li data-stage="embed"><span class="stage-dot"><span class="stage-n">5</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg></span><span class="stage-text"><b>Embed</b><span class="stage-detail">Write the output file</span></span></li>
+                        </ol>
+                        <p class="field-help stages-note">Dense pages are read one region at a time, so they take longer than sparse ones.</p>
+                    </section>
                 </div>
             </section>
 
             <!-- Result View -->
             <section id="result-view" class="hidden">
-                <div class="result">
-                    <div class="result-head">
-                        <span class="result-check" aria-hidden="true">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-                                <polyline points="20 6 9 17 4 12" />
-                            </svg>
-                        </span>
-                        <div>
-                            <h3 id="result-title">Done</h3>
-                            <p id="result-summary" class="result-file"></p>
+                <div class="bench bench-top">
+                    <section class="bed bed-list" aria-label="Results">
+                        <h2 class="bed-title">Files</h2>
+                        <ul id="result-list" class="result-list"></ul>
+                    </section>
+
+                    <section class="card" aria-label="Run summary">
+                        <div class="card-head card-head-tall">
+                            <h2 id="result-title">Done</h2>
+                            <p id="result-summary" class="field-help"></p>
                         </div>
-                    </div>
-                    <div id="result-list" class="result-list"></div>
-                    <div class="result-actions">
-                        <button id="reset-btn" class="btn btn-ghost">Run another</button>
-                    </div>
+                        <div class="stats" id="result-facts"></div>
+                        <div class="run result-actions">
+                            <button id="reset-btn" class="btn btn-link" type="button">Run another</button>
+                        </div>
+                    </section>
                 </div>
             </section>
-        </main>
-
-        <footer class="baseline micro-label">
-            <span>Surya layout · vision-LLM transcription · invisible text layer</span>
-        </footer>
+        </div>
 
         <!-- Text Preview Drawer -->
         <div id="text-preview" class="drawer-overlay hidden">
-            <div class="drawer" role="dialog" aria-label="Recognized document text">
+            <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
                 <div class="drawer-head">
-                    <h3>Recognized text</h3>
+                    <h2 id="drawer-title">Recognized text</h2>
                     <div class="drawer-tools">
-                        <button id="copy-text-btn" class="btn btn-secondary btn-compact">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                            </svg>
-                            Copy
-                        </button>
-                        <button id="close-preview" class="icon-btn" aria-label="Close text preview">
-                            <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-                            </svg>
+                        <button id="copy-text-btn" class="btn btn-outline btn-small" type="button">Copy text</button>
+                        <button id="close-preview" class="round-btn" type="button" aria-label="Close text preview">
+                            <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
                         </button>
                     </div>
                 </div>
@@ -308,6 +338,32 @@
             </div>
         </div>
 
+        <dialog id="servers-dialog" class="servers-dialog" aria-labelledby="servers-title">
+            <div class="dialog-head">
+                <h2 id="servers-title">Servers</h2>
+                <button class="round-btn" type="button" id="servers-close" aria-label="Close">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                </button>
+            </div>
+            <p class="field-help">Any OpenAI-compatible server. Keys stay on this machine and are never sent back to the page.</p>
+            <ul id="servers-list" class="servers-list"></ul>
+            <form id="server-form" class="opt-stack server-form" novalidate>
+                <h3 id="server-form-title">Add a server</h3>
+                <label for="srv-name">Name</label>
+                <input type="text" id="srv-name" maxlength="80" placeholder="Lab GPU" required />
+                <label for="srv-base">Base URL</label>
+                <input type="text" id="srv-base" placeholder="http://localhost:1234/v1" required />
+                <label for="srv-key">API key</label>
+                <input type="password" id="srv-key" autocomplete="off" placeholder="Optional" />
+                <span class="field-help" id="srv-status" role="status"></span>
+                <div class="dialog-actions">
+                    <button type="button" class="btn btn-quiet btn-small" id="srv-test">Fetch models</button>
+                    <span class="spacer"></span>
+                    <button type="button" class="btn btn-quiet btn-small" id="srv-cancel" hidden>Cancel edit</button>
+                    <button type="submit" class="btn btn-primary btn-small" id="srv-save">Save server</button>
+                </div>
+            </form>
+        </dialog>
         <script src="/static/script.js"></script>
     </body>
 </html>

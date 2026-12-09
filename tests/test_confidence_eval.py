@@ -127,7 +127,7 @@ async def test_evaluator_closes_owned_clients_after_success_and_failure(
         monkeypatch.setattr(evaluator, "PromptedGroundedOCR", lambda **kwargs: backend)
     else:
         monkeypatch.setattr(evaluator, "OCRProcessor", lambda **kwargs: SimpleNamespace(aclose=close))
-        monkeypatch.setattr(evaluator, "HybridAligner", lambda: object())
+        monkeypatch.setattr(evaluator, "HybridAligner", lambda **_: object())
         monkeypatch.setattr(evaluator, "PDFHandler", lambda: object())
         monkeypatch.setattr(evaluator, "OCRPipeline", lambda **kwargs: SimpleNamespace(run=work))
     runner = getattr(evaluator, f"run_{mode}")
@@ -205,3 +205,38 @@ def test_shipped_controls_recompute_from_frozen_predictions(evaluator):
                                              checks_path, model=capture["model"]) == baseline["context"]
         if stem == "notes":
             assert checks[:2] == (4, 5)  # the control is deliberately the failed pre-fix run
+
+
+async def test_default_image_size_follows_each_model_profile(evaluator, monkeypatch):
+    runner = AsyncMock(return_value=[([0, 0, 1, 1], "text")])
+    monkeypatch.setattr(evaluator, "run_hybrid", runner)
+    monkeypatch.setattr("sys.argv", ["confidence_eval.py", "--path", "hybrid",
+                                     "--hybrid-model", "lightonocr-3"])
+
+    assert await evaluator.main() == 0
+    assert runner.await_args.args[3] == evaluator.resolve_profile("lightonocr-3").max_image_dim
+
+
+def test_history_records_model_and_widens_an_old_header(evaluator):
+    evaluator.HISTORY_CSV.write_text("timestamp,document,path,hmean\n1,a.pdf,hybrid,0.5\n",
+                                     encoding="utf-8")
+    evaluator.append_history([{"timestamp": "2", "document": "a.pdf", "path": "hybrid",
+                               "model": "m", "max_image_dim": 1024, "hmean": 0.6}])
+
+    import csv
+    with open(evaluator.HISTORY_CSV, newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    assert [r["hmean"] for r in rows] == ["0.5", "0.6"]
+    assert rows[0]["model"] == "" and rows[1]["model"] == "m"
+
+
+@pytest.mark.parametrize("served,compatible", [
+    ("olmocr-2-7b", True), ("AllenAI/OLMOCR-2-7B", True), ("olmocr-2-7b-fp8", False),
+    ("other-lab/olmocr-2-7b", False),
+])
+def test_baseline_model_ignores_only_the_publisher_prefix(evaluator, served, compatible):
+    evaluator.write_baseline("handwritten.pdf", "hybrid", {"bow_f1": 0.9},
+                             context={"model": "allenai/olmocr-2-7b"})
+    errors = evaluator.compare_to_baseline("handwritten.pdf", "hybrid", {"bow_f1": 0.9},
+                                           context={"model": served})
+    assert (errors == []) is compatible

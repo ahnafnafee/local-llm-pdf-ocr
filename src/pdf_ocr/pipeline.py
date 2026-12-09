@@ -627,6 +627,7 @@ class OCRPipeline:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
         out = [(bbox, results.get(i, "")) for i, (bbox, _) in enumerate(structured)]
+        await self._trim_confirmed_bleed(image_b64, out, semaphore)
         cleared = _drop_overlap_duplicates(out)
         if cleared:
             logging.info(
@@ -634,6 +635,46 @@ class OCRPipeline:
                 "by an overlapping box.", cleared,
             )
         return out
+
+    async def _trim_confirmed_bleed(
+        self, image_b64: str, out: list[tuple[list[float], str]], semaphore: asyncio.Semaphore,
+    ) -> int:
+        """Apply each bleed candidate only when a re-read of that box, with
+        the suspected neighbor painted out, still reads the kept words but
+        no longer the shared ones. Anything less is inconclusive and keeps
+        the original text. Mutates ``out``; returns the number of boxes trimmed."""
+        candidates = {}
+        for cand in _neighbor_bleed_candidates(out):
+            candidates.setdefault(cand[0], cand)  # one confirmation per box
+
+        async def confirm(idx, kept, other, shared, at_end):
+            box = out[idx][0]
+            # Tilted-quad crops are rectified without masks, so their re-read proves nothing.
+            if getattr(box, "quad", None) is not None and abs(getattr(box, "angle", 0.0)) >= ANGLE_FLATTEN_DEG:
+                return idx, kept, False
+            # Bleed can only come from a neighbor inside the padded crop; one
+            # outside it neither bled nor changes the masked re-read.
+            pad = getattr(getattr(getattr(self, "ocr_processor", None), "profile", None), "crop_padding", 0.005)
+            nb = out[other][0]
+            if (nb[0] >= box[2] + pad or nb[2] <= box[0] - pad
+                    or nb[1] >= box[3] + pad or nb[3] <= box[1] - pad):
+                return idx, kept, False
+            async with semaphore:
+                reread = await self._ocr_region(image_b64, box, [nb])
+            norm = [n for _, n in _bleed_words(reread)[1]]
+            kept_norm = [n for _, n in _bleed_words(kept)[1]]
+            # Any shared word the kept text does not explain, or an empty or
+            # unrelated re-read, leaves ownership ambiguous.
+            residue = any(w in norm for w in shared if w not in kept_norm)
+            agrees = bool(norm) and 2 * sum(w in norm for w in kept_norm) >= len(kept_norm)
+            return idx, kept, agrees and not residue
+
+        trimmed = 0
+        for idx, kept, confirmed in await asyncio.gather(*(confirm(*c) for c in candidates.values())):
+            if confirmed:
+                out[idx] = (out[idx][0], kept)
+                trimmed += 1
+        return trimmed
 
     async def _refine_uncertain(
         self,
@@ -726,7 +767,7 @@ class OCRPipeline:
 # --- helpers ----------------------------------------------------------------
 
 
-def _restore_page_context(regions, page_lines):
+def _restore_page_context(regions, page_lines, *, min_score: float = 0.88, margin: float = 0.08):
     """Recover context only when a region identifies a unique page-text span.
 
     Crop recognition anchors the location; length-only DP never supplies it.
@@ -765,8 +806,8 @@ def _restore_page_context(regions, page_lines):
             # anchor. A different nearby field must be a clearly worse match.
             competing = [r[0] for r in ranked[1:]
                          if r[4] != candidate and (r[3] <= start or r[2] >= end)]
-            if (score >= 0.88 and candidate != normalized
-                    and (not competing or score - max(competing) >= 0.08)):
+            if (score >= min_score and candidate != normalized
+                    and (not competing or score - max(competing) >= margin)):
                 crop = text
         result.append((bbox, crop))
     return result
@@ -842,6 +883,54 @@ def _box_overlap_ratio(a: list[float], b: list[float]) -> float:
     if smaller <= 0:
         return 0.0
     return (ix1 - ix0) * (iy1 - iy0) / smaller
+
+
+def _bleed_words(text: str) -> tuple[list[str], list[tuple[int, str]]]:
+    # (token index, normalized word); punctuation-only tokens carry no word.
+    tokens = text.split()
+    normed = ((k, re.sub(r"\W+", "", t.lower())) for k, t in enumerate(tokens))
+    return tokens, [(k, n) for k, n in normed if n]
+
+
+def _neighbor_bleed_candidates(
+    page_boxes: list[tuple[list[float], str]],
+) -> list[tuple[int, str, int, list[str], bool]]:
+    """
+    Find reads that may hold a vertically adjacent line's text.
+
+    A crop's padding (and unmasked handwriting pages) can show the top of
+    the next line or the bottom of the previous one, and the VLM then
+    transcribes it too: box A reads "...does not have an upper bound"
+    while box B below reads "have an upper bound". When A's words end with
+    all of B's words (or B's start with all of A's), A (or B) may have
+    borrowed them. Shared words alone do not prove it ("Total amount"
+    above "Total amount due"), so each candidate needs confirmation before
+    the trim is applied. Exact word matching only, at least two words,
+    never a whole read.
+
+    Returns ``(index, trimmed_text, neighbor_index, shared_words, at_end)``
+    tuples; ``at_end`` says the shared words end the read rather than start it.
+    """
+    candidates = []
+    for i, (a_box, a_text) in enumerate(page_boxes):
+        for j, (b_box, b_text) in enumerate(page_boxes):
+            a_h, b_h = a_box[3] - a_box[1], b_box[3] - b_box[1]
+            x_overlap = min(a_box[2], b_box[2]) - max(a_box[0], b_box[0])
+            narrower = min(a_box[2] - a_box[0], b_box[2] - b_box[0])
+            # B is the next line below A: they share at most a sliver of height
+            # (more is one region read twice, which the overlap dedup handles).
+            v_overlap = a_box[3] - b_box[1]
+            if (i == j or narrower <= 0 or x_overlap < 0.5 * narrower or b_box[1] <= a_box[1]
+                    or not -0.5 * min(a_h, b_h) < v_overlap < 0.5 * min(a_h, b_h)):
+                continue
+            a_tokens, a_words = _bleed_words(a_text)
+            b_tokens, b_words = _bleed_words(b_text)
+            a_norm, b_norm = [n for _, n in a_words], [n for _, n in b_words]
+            if len(b_norm) >= 2 and len(a_norm) > len(b_norm) and a_norm[-len(b_norm):] == b_norm:
+                candidates.append((i, " ".join(a_tokens[:a_words[-len(b_norm)][0]]), j, b_norm, True))
+            elif len(a_norm) >= 2 and len(b_norm) > len(a_norm) and b_norm[:len(a_norm)] == a_norm:
+                candidates.append((j, " ".join(b_tokens[b_words[len(a_norm) - 1][0] + 1:]), i, a_norm, False))
+    return candidates
 
 
 def _drop_overlap_duplicates(

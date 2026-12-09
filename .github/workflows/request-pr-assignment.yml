@@ -1,0 +1,13 @@
+name: Request PR assignment
+
+on:
+  pull_request:
+    types: [opened, reopened]
+
+permissions: {}
+
+jobs:
+  request:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Requested assignment for this pull request."

@@ -1068,3 +1068,111 @@ class TestTextOnly:
         pipe = OCRPipeline(aligner=_StubAligner(), pdf_handler=_StubPDF(n_pages=1))
         with pytest.raises(ValueError, match="text_only"):
             await pipe.run("in.pdf", "out.txt", text_only=True)
+
+
+
+def test_neighbor_bleed_candidates_need_both_lines_to_share_whole_words():
+    from pdf_ocr.pipeline import _neighbor_bleed_candidates
+
+    boxes = [
+        ([0.05, 0.136, 0.90, 0.203], "processes are finite, but the data does not have an upper bound"),
+        ([0.09, 0.190, 0.51, 0.229], "have an upper bound."),
+        ([0.05, 0.300, 0.90, 0.340], "comparatively, p. 2 - the input data"),
+        ([0.05, 0.330, 0.90, 0.370], "the input data needs formatting"),  # partial overlap of words
+        ([0.05, 0.600, 0.90, 0.640], "upper bound"),  # not adjacent
+    ]
+    assert _neighbor_bleed_candidates(boxes) == [
+        (0, "processes are finite, but the data does not", 1, ["have", "an", "upper", "bound"], True),
+    ]
+
+
+async def test_bleed_is_trimmed_only_when_a_masked_reread_drops_the_shared_words():
+    import asyncio
+    from types import SimpleNamespace
+    from pdf_ocr.pipeline import OCRPipeline
+
+    rereads = {
+        (0.05, 0.136): "processes are finite, but the data does not",  # bleed confirmed
+        (0.1, 0.14): "Total amount payable",  # genuine repeat: kept
+    }
+
+    async def ocr_region(image, bbox, mask_boxes=None):
+        assert mask_boxes  # the suspected neighbor is painted out
+        return rereads[(bbox[0], bbox[1])]
+
+    out = [
+        ([0.05, 0.136, 0.90, 0.203], "processes are finite, but the data does not have an upper bound"),
+        ([0.09, 0.190, 0.51, 0.229], "have an upper bound."),
+        ([0.1, 0.10, 0.8, 0.13], "Total amount"),
+        ([0.1, 0.14, 0.8, 0.17], "Total amount payable"),
+    ]
+    fake = SimpleNamespace(_ocr_region=ocr_region)
+    trimmed = await OCRPipeline._trim_confirmed_bleed(fake, "img", out, asyncio.Semaphore(2))
+    assert trimmed == 1
+    assert [t for _, t in out] == [
+        "processes are finite, but the data does not", "have an upper bound.",
+        "Total amount", "Total amount payable",
+    ]
+
+
+async def test_inconclusive_bleed_rereads_keep_the_original_text():
+    import asyncio
+    from types import SimpleNamespace
+    from pdf_ocr.core.geometry import OrientedBox
+    from pdf_ocr.pipeline import OCRPipeline
+
+    calls = []
+
+    async def empty_reread(image, bbox, mask_boxes=None):
+        calls.append(list(bbox))
+        return ""
+
+    fake = SimpleNamespace(_ocr_region=empty_reread)
+    suffix = [([0.05, 0.136, 0.90, 0.203], "the data does not have an upper bound"),
+              ([0.09, 0.190, 0.51, 0.229], "have an upper bound")]
+    prefix = [([0.1, 0.10, 0.8, 0.13], "Total amount"), ([0.1, 0.14, 0.8, 0.17], "Total amount payable")]
+    for out in (suffix, prefix):
+        before = [t for _, t in out]
+        assert await OCRPipeline._trim_confirmed_bleed(fake, "img", out, asyncio.Semaphore(1)) == 0
+        assert [t for _, t in out] == before
+
+    # A tilted line's crop is rectified without masks, so it is never re-read for bleed.
+    calls.clear()
+    tilted = OrientedBox([0.1, 0.14, 0.8, 0.17], quad=[[0.1, 0.15], [0.8, 0.14], [0.8, 0.17], [0.1, 0.18]], angle=8.0)
+    out = [([0.1, 0.10, 0.8, 0.13], "Total amount"), (tilted, "Total amount payable")]
+    assert await OCRPipeline._trim_confirmed_bleed(fake, "img", out, asyncio.Semaphore(1)) == 0
+    assert calls == [] and out[1][1] == "Total amount payable"
+
+
+async def test_bleed_is_kept_when_the_mask_misses_the_crop_or_shared_words_remain():
+    import asyncio
+    from types import SimpleNamespace
+    from pdf_ocr.pipeline import OCRPipeline
+
+    def fake(reread):
+        calls = []
+
+        async def ocr_region(image, bbox, mask_boxes=None):
+            calls.append(list(bbox))
+            return reread
+
+        return SimpleNamespace(_ocr_region=ocr_region), calls
+
+    # The neighbor sits 0.01 below, outside the 0.005 crop padding: no bleed possible, no re-read.
+    region, calls = fake("payable")
+    out = [([0.1, 0.10, 0.8, 0.13], "Total amount"), ([0.1, 0.14, 0.8, 0.17], "Total amount payable")]
+    assert await OCRPipeline._trim_confirmed_bleed(region, "img", out, asyncio.Semaphore(1)) == 0
+    assert calls == [] and out[1][1] == "Total amount payable"
+
+    # Touching boxes, but the re-read keeps part of the shared words: prefix case.
+    region, _ = fake("amount payable")
+    out = [([0.1, 0.10, 0.8, 0.13], "Total amount"), ([0.1, 0.13, 0.8, 0.16], "Total amount payable")]
+    assert await OCRPipeline._trim_confirmed_bleed(region, "img", out, asyncio.Semaphore(1)) == 0
+    assert out[1][1] == "Total amount payable"
+
+    # Suffix case: the re-read still ends with part of the neighbor's words.
+    region, _ = fake("the data does not have an")
+    out = [([0.05, 0.136, 0.90, 0.203], "the data does not have an upper bound"),
+           ([0.09, 0.190, 0.51, 0.229], "have an upper bound")]
+    assert await OCRPipeline._trim_confirmed_bleed(region, "img", out, asyncio.Semaphore(1)) == 0
+    assert out[0][1] == "the data does not have an upper bound"
