@@ -171,11 +171,11 @@ const engineDesc = document.getElementById('engine-desc');
 const formatSelectEl = document.getElementById('format-select');
 const formatNote = document.getElementById('format-note');
 const modelInput = document.getElementById('model-input');
-const modelList = document.getElementById('model-list');
+const modelSelect = document.getElementById('model-select');
+const serverSelect = document.getElementById('server-select');
 const modelStatus = document.getElementById('model-status');
 const modelDot = document.getElementById('model-dot');
 const refreshModelsBtn = document.getElementById('refresh-models');
-const apiBaseInput = document.getElementById('opt-api-base');
 const endpointHost = document.getElementById('endpoint-host');
 const advancedToggle = document.getElementById('advanced-toggle');
 const advancedPanel = document.getElementById('advanced');
@@ -192,9 +192,6 @@ const OPT_FIELDS = {
     format: formatSelectEl,
     model: modelInput,
     model_profile: document.getElementById('opt-model-profile'),
-    // api_base is intentionally NOT persisted: loadModels() re-fills it from
-    // the server's resolved endpoint on every load so it can't go stale when
-    // .env changes. It's still sent from apiBaseInput directly in processOne.
     dpi: document.getElementById('opt-dpi'),
     pages: document.getElementById('opt-pages'),
     concurrency: document.getElementById('opt-concurrency'),
@@ -216,6 +213,13 @@ const OPT_FIELDS = {
 
 let engine = 'hybrid';
 
+for (const [key, text] of Object.entries(ENGINE_DESC)) {
+    const span = document.createElement('span');
+    span.dataset.engine = key;
+    span.textContent = text;
+    engineDesc.appendChild(span);
+}
+
 function applyVisibility() {
     document.querySelectorAll('.opt-group[data-engine]').forEach(el => {
         const forEngine = el.dataset.engine;
@@ -230,7 +234,9 @@ function setEngine(next) {
     engine = next;
     engineGroup.querySelectorAll('button').forEach(b =>
         b.setAttribute('aria-pressed', String(b.dataset.engine === next)));
-    engineDesc.textContent = ENGINE_DESC[next];
+    engineGroup.style.setProperty('--seg-index', [...engineGroup.querySelectorAll('button')].findIndex(b => b.dataset.engine === next));
+    engineDesc.querySelectorAll('span').forEach(s =>
+        s.setAttribute('aria-hidden', String(s.dataset.engine !== next)));
     if (next === 'text') {
         formatSelectEl.dataset.prev = formatSelectEl.value === 'txt' ? 'pdf' : formatSelectEl.value;
         formatSelectEl.value = 'txt';
@@ -254,7 +260,12 @@ function currentFormat() {
     return engine === 'text' ? 'txt' : formatSelectEl.value;
 }
 
-// --- model discovery --------------------------------------------------------
+// --- servers and model discovery ------------------------------------------
+
+const OTHER_MODEL = '__other__';
+const SERVER_KEY = 'ocr-server';
+let servers = [];
+let modelsRequest = 0;
 
 function shortEndpoint(url) {
     try { return new URL(url).host; } catch (e) { return url; }
@@ -265,41 +276,201 @@ function setModelStatus(text, ok) {
     modelDot.classList.toggle('off', !ok);
 }
 
-async function loadModels() {
-    const apiBase = apiBaseInput.value.trim();
-    const url = apiBase ? `/models?api_base=${encodeURIComponent(apiBase)}` : '/models';
-    setModelStatus('Querying endpoint…', true);
+function selectedServer() {
+    return servers.find(s => s.id === serverSelect.value);
+}
+
+async function api(path, options = {}) {
+    const resp = await fetch(path, options);
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `Request failed (${resp.status})`);
+    return data;
+}
+
+async function loadServers() {
     try {
-        const resp = await fetch(url);
-        const data = await resp.json();
-        modelList.replaceChildren();
-        for (const m of (data.models || [])) {
-            const o = document.createElement('option');
-            o.value = m;
-            modelList.appendChild(o);
-        }
-        if (!modelInput.value) modelInput.value = data.default || '';
-        // Show the actual resolved endpoint as the field's value. It isn't
-        // persisted (see OPT_FIELDS), so it always re-syncs from the server's
-        // .env on load and never goes stale; editing it overrides per session.
-        if (data.endpoint) apiBaseInput.value = data.endpoint;
-        const where = shortEndpoint(data.endpoint || apiBase || '');
-        if (endpointHost) endpointHost.textContent = where || 'not set';
-        if (data.models && data.models.length) {
-            setModelStatus(`${data.models.length} model(s) available · ${where}`, true);
-        } else if (!data.endpoint) {
-            setModelStatus('Set an endpoint in Advanced and choose a vision model', false);
-        } else {
-            setModelStatus(`No models listed · type a name · ${where}`, false);
-        }
+        servers = (await api('/servers')).servers;
     } catch (e) {
-        setModelStatus('Endpoint unreachable · type a model name', false);
-        if (endpointHost) endpointHost.textContent = 'unreachable';
+        servers = [];
+    }
+    const wanted = serverSelect.value || localStorage.getItem(SERVER_KEY) || 'env';
+    serverSelect.replaceChildren(...servers.map(s => new Option(s.name, s.id)));
+    serverSelect.value = servers.some(s => s.id === wanted) ? wanted : 'env';
+    renderServerList();
+    await loadModels();
+}
+
+// The free-text field always holds the chosen model, so persistence and upload read one place.
+function syncModelInput() {
+    const other = modelSelect.hidden || modelSelect.value === OTHER_MODEL;
+    modelInput.hidden = !other;
+    if (!other) modelInput.value = modelSelect.value;
+}
+
+function renderModels(models, fallback) {
+    const current = modelInput.value.trim() || fallback;
+    if (!models.length) {
+        modelSelect.hidden = true;
+        modelInput.value = current;
+    } else {
+        modelSelect.replaceChildren(...models.map(m => new Option(m, m)), new Option('Other model…', OTHER_MODEL));
+        modelSelect.hidden = false;
+        modelSelect.value = models.includes(current) ? current : (current ? OTHER_MODEL : models[0]);
+        if (modelSelect.value === OTHER_MODEL) modelInput.value = current;
+    }
+    syncModelInput();
+}
+
+async function loadModels() {
+    const server = selectedServer();
+    const request = ++modelsRequest;
+    const where = server ? `${server.name} · ${shortEndpoint(server.api_base)}` : '';
+    if (endpointHost) endpointHost.textContent = server ? server.name : 'not set';
+    setModelStatus('Querying server…', true);
+    try {
+        const data = await api(`/models?server=${encodeURIComponent(serverSelect.value)}`);
+        if (request !== modelsRequest) return; // a newer server choice superseded this one
+        const models = data.models || [];
+        renderModels(models, data.default || '');
+        if (models.length) setModelStatus(`${models.length} model(s) · ${where}`, true);
+        else setModelStatus(`No models listed · type a name · ${where}`, false);
+    } catch (e) {
+        if (request !== modelsRequest) return;
+        renderModels([], '');
+        setModelStatus(`Server unreachable · type a model name · ${where}`, false);
     }
 }
 
+serverSelect.addEventListener('change', () => {
+    localStorage.setItem(SERVER_KEY, serverSelect.value);
+    modelInput.value = ''; // another server lists other models; take its first
+    loadModels();
+});
+modelSelect.addEventListener('change', () => {
+    if (modelSelect.value === OTHER_MODEL) modelInput.value = '';
+    syncModelInput();
+    if (!modelInput.hidden) modelInput.focus();
+});
 if (refreshModelsBtn) refreshModelsBtn.addEventListener('click', loadModels);
-if (apiBaseInput) apiBaseInput.addEventListener('change', loadModels);
+
+// --- server manager dialog ------------------------------------------------
+
+const serversDialog = document.getElementById('servers-dialog');
+const serversList = document.getElementById('servers-list');
+const serverForm = document.getElementById('server-form');
+const serverFormTitle = document.getElementById('server-form-title');
+const srvName = document.getElementById('srv-name');
+const srvBase = document.getElementById('srv-base');
+const srvKey = document.getElementById('srv-key');
+const srvStatus = document.getElementById('srv-status');
+const srvCancel = document.getElementById('srv-cancel');
+let editingId = null;
+
+function resetServerForm() {
+    editingId = null;
+    serverForm.reset();
+    serverFormTitle.textContent = 'Add a server';
+    srvKey.placeholder = 'Optional';
+    srvCancel.hidden = true;
+    srvStatus.textContent = '';
+}
+
+function renderServerList() {
+    serversList.replaceChildren(...servers.map(s => {
+        const li = document.createElement('li');
+        const text = document.createElement('div');
+        text.className = 'srv-text';
+        const name = document.createElement('div');
+        name.className = 'srv-name';
+        name.textContent = s.name;
+        const url = document.createElement('div');
+        url.className = 'srv-meta';
+        url.textContent = s.api_base;
+        url.title = s.api_base;
+        const key = document.createElement('div');
+        key.className = 'srv-meta';
+        key.textContent = s.has_key ? `Key ${s.key_hint || 'saved'}` : 'No key';
+        text.append(name, url, key);
+        li.append(text);
+        if (s.editable) {
+            const edit = document.createElement('button');
+            edit.type = 'button';
+            edit.className = 'btn btn-quiet btn-small';
+            edit.textContent = 'Edit';
+            edit.addEventListener('click', () => {
+                editingId = s.id;
+                serverFormTitle.textContent = `Edit ${s.name}`;
+                srvName.value = s.name;
+                srvBase.value = s.api_base;
+                srvKey.value = '';
+                srvKey.placeholder = s.has_key ? `Saved key ${s.key_hint} · leave blank to keep` : 'Optional';
+                srvCancel.hidden = false;
+                srvStatus.textContent = 'Changing the base URL drops the saved key unless you enter one.';
+                srvName.focus();
+            });
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'btn btn-quiet btn-small srv-danger';
+            del.textContent = 'Delete';
+            del.addEventListener('click', async () => {
+                if (!confirm(`Delete ${s.name} and its saved key?`)) return;
+                await api(`/servers/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
+                if (editingId === s.id) resetServerForm();
+                await loadServers();
+            });
+            li.append(edit, del);
+        }
+        return li;
+    }));
+}
+
+document.getElementById('manage-servers').addEventListener('click', () => {
+    resetServerForm();
+    serversDialog.showModal();
+});
+document.getElementById('servers-close').addEventListener('click', () => serversDialog.close());
+srvCancel.addEventListener('click', resetServerForm);
+
+document.getElementById('srv-test').addEventListener('click', async () => {
+    const base = srvBase.value.trim();
+    if (!base) { srvStatus.textContent = 'Enter a base URL first.'; return; }
+    const saved = editingId && servers.find(s => s.id === editingId);
+    // An unchanged URL on a saved server can reuse its stored key; anything else uses only what is typed.
+    const useSaved = saved && saved.api_base === base.replace(/\/+$/, '');
+    const url = useSaved ? `/models?server=${encodeURIComponent(editingId)}` : `/models?api_base=${encodeURIComponent(base)}`;
+    const key = srvKey.value.trim();
+    srvStatus.textContent = 'Fetching models…';
+    try {
+        const data = await api(url, key ? { headers: { 'X-LLM-API-Key': key } } : {});
+        const models = data.models || [];
+        srvStatus.textContent = models.length
+            ? `${models.length} model(s): ${models.slice(0, 6).join(', ')}${models.length > 6 ? ', …' : ''}`
+            : 'Reached the server, but it listed no models. Check the URL and key.';
+    } catch (e) {
+        srvStatus.textContent = `Could not fetch models: ${e.message}`;
+    }
+});
+
+serverForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const key = srvKey.value.trim();
+    const body = { name: srvName.value, api_base: srvBase.value };
+    if (key || !editingId) body.api_key = key;
+    try {
+        const saved = await api(editingId ? `/servers/${encodeURIComponent(editingId)}` : '/servers', {
+            method: editingId ? 'PUT' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+        resetServerForm();
+        serverSelect.value = saved.id;
+        localStorage.setItem(SERVER_KEY, saved.id);
+        modelInput.value = '';
+        await loadServers();
+    } catch (err) {
+        srvStatus.textContent = err.message;
+    }
+});
 
 // --- persistence ------------------------------------------------------------
 
@@ -328,7 +499,7 @@ function restoreConfig() {
 // Text-only overrides the output format, so gray out the dropdown when it's on.
 // (Handled inside setEngine; this just wires the initial state.)
 restoreConfig();
-loadModels();
+loadServers();
 
 // Drag & Drop
 dropZone.addEventListener('dragover', (e) => {
@@ -517,7 +688,7 @@ async function processOne(file) {
     formData.append('format', format);
     formData.append('model', modelInput.value.trim());
     formData.append('model_profile', OPT_FIELDS.model_profile.value);
-    formData.append('api_base', apiBaseInput.value.trim());
+    formData.append('server', serverSelect.value);
     formData.append('dpi', OPT_FIELDS.dpi.value || '200');
     formData.append('pages', OPT_FIELDS.pages.value.trim());
     formData.append('concurrency', OPT_FIELDS.concurrency.value || '0');

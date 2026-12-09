@@ -574,3 +574,84 @@ async def test_send_progress_includes_stage_only_when_given():
     await manager.send_progress("c", "Initializing...", 5)
     assert ws.send_json.await_args_list[0].args[0] == {"status": "Detecting", "percent": 20, "stage": "detect"}
     assert ws.send_json.await_args_list[1].args[0] == {"status": "Initializing...", "percent": 5}
+
+
+def test_a_typed_api_key_reaches_any_endpoint_and_is_never_echoed(client, monkeypatch):
+    from pdf_ocr.inference import OpenAICompatibleClient
+
+    monkeypatch.setenv("LLM_API_KEY", "configured-secret")
+    seen = []
+
+    async def discovery(self):
+        seen.append(self.config.api_key)
+        return ["vision"]
+
+    monkeypatch.setattr(OpenAICompatibleClient, "list_models", discovery)
+    for api_base in ("", "https://different.test/v1"):
+        response = client.get("/models", params={"api_base": api_base},
+                              headers={"X-LLM-API-Key": "typed-key"})
+        assert response.json()["models"] == ["vision"]
+        assert "typed-key" not in response.text
+    assert seen == ["typed-key", "typed-key"]
+
+
+@pytest.fixture
+def saved_servers(tmp_path, monkeypatch):
+    monkeypatch.setenv("OCR_SERVERS_FILE", str(tmp_path / "servers.json"))
+    return tmp_path / "servers.json"
+
+
+def test_saved_servers_keep_keys_server_side(client, saved_servers):
+    created = client.post("/servers", json={"name": "Lab", "api_base": "https://lab.test/v1/", "api_key": "sk-lab-secret"})
+    assert created.status_code == 200, created.text
+    server = created.json()
+    assert server["api_base"] == "https://lab.test/v1" and server["key_hint"] == "…cret"
+    listed = client.get("/servers")
+    assert [s["id"] for s in listed.json()["servers"]] == ["env", server["id"]]
+    assert "sk-lab-secret" not in listed.text and "sk-lab-secret" not in created.text
+
+    # A kept key never follows a new host; a renamed server on the same host keeps it.
+    renamed = client.put(f"/servers/{server['id']}", json={"name": "Lab GPU", "api_base": "https://lab.test/v1"})
+    assert renamed.json()["has_key"] is True
+    moved = client.put(f"/servers/{server['id']}", json={"name": "Lab GPU", "api_base": "https://other.test/v1"})
+    assert moved.json()["has_key"] is False
+
+    assert client.post("/servers", json={"name": "x", "api_base": "ftp://x"}).status_code == 422
+    assert client.post("/servers", content='{"name":"x","api_base":"https://x.test"}',
+                       headers={"Content-Type": "text/plain"}).status_code == 422
+    assert client.delete(f"/servers/{server['id']}").status_code == 200
+    assert client.delete(f"/servers/{server['id']}").status_code == 404
+    assert client.put("/servers/env", json={"name": "x", "api_base": "https://x.test"}).status_code == 404
+
+
+def test_models_and_process_resolve_a_saved_server(client, saved_servers, monkeypatch):
+    from pdf_ocr.inference import OpenAICompatibleClient
+
+    monkeypatch.setenv("LLM_MODEL", "env-model")
+    server = client.post("/servers", json={"name": "Lab", "api_base": "https://lab.test/v1", "api_key": "sk-lab"}).json()
+    seen = []
+
+    async def discovery(self):
+        seen.append((self.config.api_base, self.config.api_key))
+        return ["m1"]
+
+    monkeypatch.setattr(OpenAICompatibleClient, "list_models", discovery)
+    data = client.get("/models", params={"server": server["id"]}).json()
+    assert data["models"] == ["m1"] and data["default"] == ""
+    assert seen == [("https://lab.test/v1", "sk-lab")]
+    assert client.get("/models", params={"server": "missing"}).status_code == 404
+
+
+def test_process_uses_the_saved_servers_url_and_key(recorder, saved_servers):
+    client, calls = recorder
+    server = client.post("/servers", json={"name": "Lab", "api_base": "https://lab.test/v1", "api_key": "sk-lab"}).json()
+    response = _post(client, engine="grounded", server=server["id"], api_base="https://ignored.test/v1")
+    assert response.status_code == 200, response.text
+    config = calls["init"]["grounded_backend"].client.config
+    assert (config.api_base, config.api_key) == ("https://lab.test/v1", "sk-lab")
+    assert _post(client, engine="grounded", server="missing").status_code == 404
+
+
+def test_ui_assets_are_revalidated(client):
+    assert client.get("/").headers["cache-control"] == "no-cache"
+    assert client.get("/static/script.js").headers["cache-control"] == "no-cache"

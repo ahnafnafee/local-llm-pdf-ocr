@@ -94,11 +94,19 @@
                         <div class="field">
                             <span class="field-num">02</span>
                             <div class="field-body">
-                                <label class="field-label" for="model-input">Model</label>
+                                <label class="field-label" for="server-select">Server</label>
                                 <div class="inline">
-                                    <input type="text" id="model-input" list="model-list"
-                                           placeholder="Default from .env" autocomplete="off" />
-                                    <datalist id="model-list"></datalist>
+                                    <select id="server-select"></select>
+                                    <button class="square-btn" type="button" id="manage-servers"
+                                            aria-label="Manage servers" title="Add, edit or remove servers">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                                    </button>
+                                </div>
+                                <label class="field-label field-label-gap" for="model-select">Model</label>
+                                <div class="inline">
+                                    <select id="model-select" hidden></select>
+                                    <input type="text" id="model-input" class="model-other" aria-label="Model name"
+                                           placeholder="Type a model name" autocomplete="off" />
                                     <button class="square-btn" type="button" id="refresh-models"
                                             aria-label="Refresh model list" title="Re-query models from the endpoint">
                                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" /></svg>
@@ -129,7 +137,7 @@
                                 aria-expanded="false" aria-controls="advanced">
                             <span>
                                 <span class="field-label">Advanced options</span>
-                                <span class="field-help">Pages, DPI, endpoint, limits and tuning.</span>
+                                <span class="field-help">Pages, DPI, limits and tuning.</span>
                             </span>
                             <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
                         </button>
@@ -161,10 +169,8 @@
                             </fieldset>
 
                             <fieldset class="opt-group" data-engine="all">
-                                <legend>LLM endpoint</legend>
+                                <legend>Model handling</legend>
                                 <div class="opt-stack">
-                                    <label for="opt-api-base">API base URL</label>
-                                    <input type="text" id="opt-api-base" value="" placeholder="http://localhost:1234/v1" />
                                     <label for="opt-model-profile">Model preset</label>
                                     <select id="opt-model-profile">
                                         <option value="">Auto / server default</option>
@@ -332,6 +338,32 @@
             </div>
         </div>
 
+        <dialog id="servers-dialog" class="servers-dialog" aria-labelledby="servers-title">
+            <div class="dialog-head">
+                <h2 id="servers-title">Servers</h2>
+                <button class="round-btn" type="button" id="servers-close" aria-label="Close">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                </button>
+            </div>
+            <p class="field-help">Any OpenAI-compatible server. Keys stay on this machine and are never sent back to the page.</p>
+            <ul id="servers-list" class="servers-list"></ul>
+            <form id="server-form" class="opt-stack server-form" novalidate>
+                <h3 id="server-form-title">Add a server</h3>
+                <label for="srv-name">Name</label>
+                <input type="text" id="srv-name" maxlength="80" placeholder="Lab GPU" required />
+                <label for="srv-base">Base URL</label>
+                <input type="text" id="srv-base" placeholder="http://localhost:1234/v1" required />
+                <label for="srv-key">API key</label>
+                <input type="password" id="srv-key" autocomplete="off" placeholder="Optional" />
+                <span class="field-help" id="srv-status" role="status"></span>
+                <div class="dialog-actions">
+                    <button type="button" class="btn btn-quiet btn-small" id="srv-test">Fetch models</button>
+                    <span class="spacer"></span>
+                    <button type="button" class="btn btn-quiet btn-small" id="srv-cancel" hidden>Cancel edit</button>
+                    <button type="submit" class="btn btn-primary btn-small" id="srv-save">Save server</button>
+                </div>
+            </form>
+        </dialog>
         <script src="/static/script.js"></script>
     </body>
 </html>

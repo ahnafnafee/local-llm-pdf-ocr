@@ -197,7 +197,7 @@ LLM_MODEL=qwen3-vl:8b
 # LLM_API_KEY=your-key-if-required
 ```
 
-The CLI (`--api-base` / `--model`) and web UI (Model picker + Advanced → Endpoint) override the environment per run, and environment settings override the built-in defaults. `LLM_MODEL` applies to every OCR mode when set. `LLM_API_KEY` supplies optional bearer authentication without putting secrets in command-line arguments.
+The CLI (`--api-base` / `--model`) and web UI (saved servers and the Model picker) override the environment per run, and environment settings override the built-in defaults. `LLM_MODEL` applies to every OCR mode when set. `LLM_API_KEY` supplies optional bearer authentication without putting secrets in command-line arguments.
 
 The preflight check verifies that the endpoint advertises the model; it does not assume that weights are already in memory. Use `--no-verify-model` or untick verification in the UI when a server does not expose a model catalog.
 
@@ -264,7 +264,7 @@ Open `http://localhost:8000`, then:
 
 1. **Drop** PDFs or images on the glass. Add more at any time, and remove any file from the list before you run.
 2. **Pick an engine**: Hybrid, Grounded or Text only. Advanced options show only the groups that apply.
-3. **Choose a model**. The list comes from your running endpoint, and you can type any name. The header shows which endpoint is in use; change it under **Advanced options**.
+3. **Choose a server and a model**. The model list comes from the selected server, and **Other model…** accepts any name. The **+** button opens the server manager, where you add, test, edit or remove OpenAI-compatible servers with their API keys. Servers are saved on the machine that runs the web server (`servers.json` in the user's config folder, or the path in `OCR_SERVERS_FILE`); keys are never sent back to the page, and changing a server's URL drops its saved key unless you enter a new one.
 4. **Tune** DPI, pages, concurrency, LLM limits, dense mode, preprocessing and HTML overlay options, or press **Run OCR**.
 5. **Watch** each stage complete, then **Download** each result or press **View text** to read the extracted text. With two or more files, you can also download all the text as one Markdown file.
 

@@ -18,7 +18,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-from fastapi import FastAPI, File, Form, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
@@ -35,6 +35,7 @@ from pdf_ocr import (
     suffix_for_format,
 )
 from pdf_ocr.core.pdf import IMAGE_EXTENSIONS
+from pdf_ocr import server_store
 from pdf_ocr.inference import DEFAULT_API_BASE
 
 # Resolve the bundled static directory relative to this module so the server
@@ -44,6 +45,15 @@ _STATIC_DIR = Path(__file__).parent / "static"
 
 app = FastAPI()
 app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
+
+
+@app.middleware("http")
+async def _revalidate_ui(request: Request, call_next):
+    # The page and its script/styles change together; revalidating stops a new page running old code.
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 # High-level progress shape sent to the browser. We translate the pipeline's
@@ -189,16 +199,60 @@ async def read_index():
     return FileResponse(_STATIC_DIR / "index.html")
 
 
-def _api_key_for_endpoint(api_base: str | None) -> str | None:
-    """Do not forward a server-side secret to a request-selected endpoint."""
+def _api_key_for_endpoint(api_base: str | None, supplied: str = "") -> str | None:
+    """Prefer a key the user typed; never forward the server-side secret to another endpoint."""
+    if supplied.strip():
+        return supplied.strip()
     configured = os.getenv("LLM_API_BASE", DEFAULT_API_BASE).strip().rstrip("/")
     if api_base and api_base.strip().rstrip("/") != configured:
         return ""
     return None  # use LLM_API_KEY for the configured endpoint
 
 
+def _server_endpoint(server: str) -> tuple[str, str | None]:
+    try:
+        return server_store.resolve(server)
+    except KeyError:
+        raise HTTPException(404, "Unknown server")
+
+
+@app.get("/servers")
+async def list_servers():
+    """Saved servers without their keys; the configured .env endpoint comes first."""
+    return {"servers": server_store.list_public()}
+
+
+@app.post("/servers")
+async def create_server(name: str = Body(...), api_base: str = Body(...), api_key: str = Body("")):
+    try:
+        return server_store.create(name, api_base, api_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@app.put("/servers/{server_id}")
+async def update_server(server_id: str, name: str = Body(...), api_base: str = Body(...),
+                        api_key: str | None = Body(None)):
+    """A null key keeps the saved one, unless the base URL changed."""
+    try:
+        return server_store.update(server_id, name, api_base, api_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    except KeyError:
+        raise HTTPException(404, "Unknown server")
+
+
+@app.delete("/servers/{server_id}")
+async def delete_server(server_id: str):
+    try:
+        server_store.delete(server_id)
+    except KeyError:
+        raise HTTPException(404, "Unknown server")
+    return {"ok": True}
+
+
 @app.get("/models")
-async def list_models(api_base: str = ""):
+async def list_models(api_base: str = "", server: str = "", x_llm_api_key: str = Header("")):
     """Model IDs advertised by the configured (or supplied) LLM endpoint.
 
     Powers the web UI's model picker. **Fails soft**: when the endpoint
@@ -209,11 +263,17 @@ async def list_models(api_base: str = ""):
     """
     from pdf_ocr.inference import LLMConfig, OpenAICompatibleClient
 
-    base = api_base.strip() or os.getenv("LLM_API_BASE", DEFAULT_API_BASE)
-    default_model = os.getenv("LLM_MODEL", "")
+    if server:
+        base, saved_key = _server_endpoint(server)
+        key = x_llm_api_key.strip() or saved_key
+    else:
+        base = api_base.strip() or os.getenv("LLM_API_BASE", DEFAULT_API_BASE)
+        key = _api_key_for_endpoint(base, x_llm_api_key)
+    # The .env model belongs to the .env endpoint; a saved server has no default.
+    default_model = os.getenv("LLM_MODEL", "") if server in ("", server_store.ENV_ID) else ""
     try:
         config = LLMConfig.from_env(
-            api_base=base, api_key=_api_key_for_endpoint(base), require_model=False,
+            api_base=base, api_key=key, require_model=False,
         )
         async with OpenAICompatibleClient(config) as client:
             models = await client.list_models()
@@ -244,6 +304,8 @@ async def process_pdf(
     model: str = Form(""),
     model_profile: str = Form(""),
     api_base: str = Form(""),
+    api_key: str = Form(""),
+    server: str = Form(""),
     dpi: int = Form(200),
     pages: str = Form(""),
     concurrency: int = Form(0),
@@ -335,8 +397,11 @@ async def process_pdf(
         concurrency = max(1, min(16, int(os.getenv("OCR_CONCURRENCY", 2))))
 
     model_arg = model.strip() or None
-    api_base_arg = api_base.strip() or None
-    api_key_arg = _api_key_for_endpoint(api_base_arg)
+    if server:
+        api_base_arg, api_key_arg = _server_endpoint(server)
+    else:
+        api_base_arg = api_base.strip() or None
+        api_key_arg = _api_key_for_endpoint(api_base_arg, api_key)
     pages_arg = pages.strip() or None
 
     output_suffix = suffix_for_format(format)
