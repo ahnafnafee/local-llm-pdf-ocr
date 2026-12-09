@@ -1,0 +1,159 @@
+name: Assign PR author to pull request and linked issues
+
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_run:
+    workflows: [Request PR assignment]
+    types: [requested]
+  workflow_dispatch:
+    inputs:
+      pull_request_number:
+        description: Open pull request to assign
+        required: true
+        type: number
+
+permissions:
+  actions: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  assign:
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Run only this base-branch script, including for pull requests from forks.
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo
+            if (context.eventName === 'schedule') {
+              // A conflicted PR may never emit a pull_request workflow run. Use the
+              // opening or reopening timestamp, which is independent of mergeability.
+              const previous = await github.rest.actions.listWorkflowRuns({
+                owner, repo, workflow_id: 'assign-linked-issues.yml',
+                event: 'schedule', status: 'success', per_page: 1,
+              })
+              const since = previous.data.workflow_runs[0]?.created_at ??
+                new Date(Date.now() - 86400000).toISOString().replace(/\.\d{3}Z$/, 'Z')
+              for await (const page of github.paginate.iterator(github.rest.issues.listForRepo, {
+                owner, repo, state: 'open', since, per_page: 100,
+              })) {
+                for (const item of page.data) {
+                  if (!item.pull_request) continue
+                  const events = await github.paginate(github.rest.issues.listEventsForTimeline, {
+                    owner, repo, issue_number: item.number, per_page: 100,
+                  })
+                  const openedAt = events.filter(e => e.event === 'reopened')
+                    .reduce((latest, e) => e.created_at > latest ? e.created_at : latest, item.created_at)
+                  if (openedAt >= since) await assignPullRequest(item, openedAt)
+                }
+              }
+              return
+            }
+            let pr
+            if (context.eventName === 'workflow_dispatch') {
+              const pull_number = Number(context.payload.inputs.pull_request_number)
+              if (!Number.isSafeInteger(pull_number) || pull_number < 1) {
+                throw new Error('Enter a positive integer pull request number.')
+              }
+              const response = await github.rest.pulls.get({ owner, repo, pull_number })
+              pr = response.data
+            } else {
+              const run = context.payload.workflow_run
+              if (run.pull_requests.length === 1) {
+                const [linked] = run.pull_requests
+                const response = await github.rest.pulls.get({ owner, repo, pull_number: linked.number })
+                pr = response.data
+              } else if (run.pull_requests.length === 0 && run.head_repository) {
+                // GitHub can omit the associated PR for a run originating from a fork.
+                const matches = await github.paginate(github.rest.pulls.list, {
+                  owner, repo, state: 'open', head: `${run.head_repository.owner.login}:${run.head_branch}`,
+                })
+                const candidates = matches.filter(candidate =>
+                  candidate.head.repo?.id === run.head_repository.id && candidate.head.sha === run.head_sha)
+                if (candidates.length === 1) pr = candidates[0]
+              }
+              if (!pr) {
+                core.warning('Could not identify a unique pull request. Retry with its number.')
+                return
+              }
+            }
+            if (pr.state !== 'open') {
+              core.notice(`Pull request #${pr.number} is closed. Skipping assignment.`)
+              return
+            }
+            await assignPullRequest(pr)
+
+            async function assignPullRequest(pr, openedAt) {
+              const { number, title, body, user, assignees } = pr
+              const assignee = user.login
+              const repository = `${owner}/${repo}`
+
+              async function assign(issue_number) {
+                // A delayed catch-up must respect an intentional unassignment after opening.
+                if (openedAt) {
+                  const events = await github.paginate(github.rest.issues.listEventsForTimeline, {
+                    owner, repo, issue_number, per_page: 100,
+                  })
+                  if (events.some(e => e.event === 'unassigned' && e.assignee?.login === assignee &&
+                    e.created_at >= openedAt)) return
+                }
+                try {
+                  const { data: updated } = await github.rest.issues.addAssignees({
+                    owner, repo, issue_number,
+                    assignees: [assignee],
+                  })
+                  if (updated.assignees.some(({ login }) => login === assignee)) {
+                    core.info(`Assigned #${issue_number} to @${assignee}`)
+                  } else {
+                    core.warning(`GitHub did not assign #${issue_number} to @${assignee}`)
+                  }
+                } catch (error) {
+                  if (error.status !== 422) throw error
+                  core.warning(`GitHub rejected the assignment of #${issue_number} to @${assignee}`)
+                }
+              }
+
+              if (!assignees.some(({ login }) => login === assignee)) {
+                await assign(number)
+              }
+
+              // Use GitHub's autolinks, which also exclude code examples and HTML comments.
+              const { data: html } = await github.rest.markdown.render({
+                text: [title, body].filter(Boolean).join('\n\n'),
+                mode: 'gfm',
+                context: repository,
+              })
+              const issueLinks = /<a\b[^>]*?\shref="(?:https?:\/\/github\.com)?\/([^/"?#]+)\/([^/"?#]+)\/issues\/([1-9]\d*)\/?(?:[?#][^"]*)?"/gi
+              const issueNumbers = new Set()
+              for (const [, linkOwner, linkRepo, issueNumber] of html.matchAll(issueLinks)) {
+                const number = Number(issueNumber)
+                if (Number.isSafeInteger(number) &&
+                    `${linkOwner}/${linkRepo}`.toLowerCase() === repository.toLowerCase()) {
+                  issueNumbers.add(number)
+                }
+              }
+
+              for (const issue_number of issueNumbers) {
+                const params = { owner, repo, issue_number }
+                let issue
+                try {
+                  const response = await github.rest.issues.get(params)
+                  issue = response.data
+                } catch (error) {
+                  if (error.status !== 404 && error.status !== 410) throw error
+                  core.info(`Issue #${issue_number} is no longer available`)
+                  continue
+                }
+                if (issue.state !== 'open' || issue.pull_request ||
+                    issue.assignees.some(({ login }) => login === assignee)) continue
+
+                await assign(issue_number)
+              }
+            }

@@ -1,0 +1,24 @@
+name: Feature request
+description: Suggest a change to local-llm-pdf-ocr
+title: '[Feature] '
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Explain the problem or workflow you want to improve.
+    validations:
+      required: true
+  - type: textarea
+    id: proposed
+    attributes:
+      label: What would help?
+      description: Describe the change you want and any relevant details.
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Vision model or LLM server
+      description: Name the model or server involved, if any.

@@ -3,7 +3,7 @@ name: Tests
 # Fast-tier validation on every PR + push to main; the slow tier
 # (real Surya weights, detector-geometry regression floors) runs on a
 # nightly schedule instead because it downloads the detection model
-# from HF Hub. `live_llm`-marked tests never run here — they need a
+# from HF Hub. `live_llm`-marked tests never run here; they need a
 # local LLM endpoint CI doesn't have; the live accuracy ratchet runs
 # via scripts/confidence_eval.py on a developer machine against the
 # committed baselines in evals/.
@@ -33,11 +33,11 @@ jobs:
       matrix:
         python: ["3.10", "3.13"]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v8.2.0  # no floating v8 major tag published; bump patch as released
+      - uses: astral-sh/setup-uv@v10.4.2  # no floating v10 major tag published; bump patch as released
         with:
-          # NOTE: `enable-cache:` intentionally omitted — its bundled
+          # NOTE: `enable-cache:` intentionally omitted: its bundled
           # post-step saves the cache even when the job failed, which
           # can persist a poisoned cache. Restore/save are split below
           # and the save is gated on success.
@@ -45,7 +45,7 @@ jobs:
 
       - name: Restore uv cache
         id: cache-uv
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ~/.cache/uv
           key: uv-${{ runner.os }}-py${{ matrix.python }}-${{ hashFiles('uv.lock') }}
@@ -60,7 +60,7 @@ jobs:
 
       - name: Save uv cache (only on green run)
         if: success() && steps.cache-uv.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ~/.cache/uv
           key: ${{ steps.cache-uv.outputs.cache-primary-key }}
@@ -70,16 +70,16 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v8.2.0  # no floating v8 major tag published; bump patch as released
+      - uses: astral-sh/setup-uv@v10.4.2  # no floating v10 major tag published; bump patch as released
         with:
-          # `enable-cache:` intentionally omitted — see the fast job.
+          # `enable-cache:` intentionally omitted; see the fast job.
           python-version: "3.13"
 
       - name: Restore uv cache
         id: cache-uv
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ~/.cache/uv
           key: uv-${{ runner.os }}-py3.13-${{ hashFiles('uv.lock') }}
@@ -88,7 +88,7 @@ jobs:
 
       - name: Restore Surya model cache
         id: cache-hf
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ~/.cache/huggingface
           key: hf-surya-${{ runner.os }}-${{ hashFiles('uv.lock') }}
@@ -103,14 +103,31 @@ jobs:
 
       - name: Save uv cache (only on green run)
         if: success() && steps.cache-uv.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ~/.cache/uv
           key: ${{ steps.cache-uv.outputs.cache-primary-key }}
 
       - name: Save Surya model cache (only on green run)
         if: success() && steps.cache-hf.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ~/.cache/huggingface
           key: ${{ steps.cache-hf.outputs.cache-primary-key }}
+
+  issue-automation:
+    name: issue triage script
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Test issue automation
+        run: node --test .github/issue-triage.test.cjs
