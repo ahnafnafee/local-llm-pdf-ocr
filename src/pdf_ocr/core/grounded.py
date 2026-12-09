@@ -463,7 +463,7 @@ class PromptedGroundedOCR:
         max_image_dim: int | None = None,
         dpi: int = 150,
         prompt: str | None = None,
-        timeout_s: float = 240.0,
+        timeout_s: float | None = None,
         max_tokens: int | None = None,
         concurrency: int = 1,
         *,
@@ -497,7 +497,7 @@ class PromptedGroundedOCR:
         self._check_full_page_coverage = prompt is None and self.grounding_format == "json"
         self._verify_inline_identifiers = prompt is None and self.profile.verify_inline_identifiers
         self.coordinate_space = "auto" if prompt else "normalized_1000"
-        self.timeout_s = timeout_s
+        self.timeout_s = timeout_s if timeout_s is not None else (self.profile.page_timeout_s or 240.0)
         self.max_tokens = max_tokens if max_tokens is not None else self.profile.grounded_max_tokens
         self.concurrency = concurrency
         self._native_regions = prompt is None and self.profile.native_layout

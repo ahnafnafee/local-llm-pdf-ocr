@@ -28,6 +28,15 @@ class ModelProfile:
     grounded_sampling: tuple[tuple[str, float], ...] = ()
     grounded_max_tokens: int = 4096
     crop_canvas_size: int | None = None
+    crop_padding: float = 0.005
+    crop_min_dim: int = 256
+    # Rewrite inline LaTeX in transcriptions as Unicode text; a text layer holds what a reader types.
+    latex_to_text: bool = True
+    # Hybrid LLM limits; None keeps OCRProcessor's defaults.
+    page_timeout_s: float | None = None
+    page_max_tokens: int | None = None
+    crop_timeout_s: float | None = None
+    crop_max_tokens: int | None = None
 
 
 _BUILTIN_FILE = Path(__file__).with_name("model_profiles.json")

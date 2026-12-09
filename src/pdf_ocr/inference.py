@@ -123,6 +123,9 @@ async def ensure_model_available(client: VisionClient, model: str) -> None:
         )
 
 
+_STANDARD_SAMPLING = {"top_p", "presence_penalty", "frequency_penalty", "seed"}
+# Not in the OpenAI schema; vLLM, SGLang and llama.cpp read them from the request body.
+_EXTENSION_SAMPLING = {"top_k", "min_p", "repetition_penalty"}
 # Context fields servers add to /v1/models entries: vLLM, LiteLLM, OpenRouter.
 _CONTEXT_FIELDS = ("max_model_len", "max_input_tokens", "context_length")
 # shortcut: assumes 28x28 px per visual token (Qwen-VL, Pixtral and PaddleOCR-VL
@@ -183,9 +186,10 @@ class OpenAICompatibleClient:
         # Standard, optional sampling settings. Request identity and budgets
         # remain controlled by complete(), including for injected SDK clients.
         self.generation_options = dict(generation_options or {})
-        allowed = {"top_p", "presence_penalty", "frequency_penalty", "seed"}
-        if self.generation_options.keys() - allowed:
-            raise ValueError("Unsupported generation option; use standard sampling settings.")
+        unknown = self.generation_options.keys() - _STANDARD_SAMPLING - _EXTENSION_SAMPLING
+        if unknown:
+            raise ValueError(f"Unsupported generation option(s) {sorted(unknown)}; "
+                             "use standard or vLLM-style sampling settings.")
 
     def _get_client(self):
         if self._client is None:
@@ -245,7 +249,10 @@ class OpenAICompatibleClient:
             response = await asyncio.wait_for(
                 self._get_client().with_options(timeout=timeout, max_retries=0).chat.completions.create(
                     model=model, temperature=temperature, max_tokens=max_tokens,
-                    **self.generation_options,
+                    **{k: v for k, v in self.generation_options.items() if k in _STANDARD_SAMPLING},
+                    **({"extra_body": extensions} if (extensions := {
+                        k: v for k, v in self.generation_options.items()
+                        if k in _EXTENSION_SAMPLING}) else {}),
                     **({"response_format": response_format} if response_format else {}),
                     messages=[{
                         "role": "user",
