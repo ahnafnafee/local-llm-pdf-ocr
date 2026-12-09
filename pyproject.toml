@@ -1,6 +1,6 @@
 [project]
 name = "local-llm-pdf-ocr"
-version = "0.3.0"
+version = "0.4.0"
 description = "Convert scanned PDFs and images into searchable documents with any OpenAI-compatible vision server"
 readme = "README.md"
 requires-python = ">=3.10"
