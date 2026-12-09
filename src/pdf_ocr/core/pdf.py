@@ -10,6 +10,7 @@ a PDF wrap step first. AVIF support is provided natively by Pillow ≥
 
 import base64
 import io
+import logging
 from pathlib import Path
 
 import fitz  # PyMuPDF
@@ -40,6 +41,15 @@ def _insert_searchable_line(page, origin, text, fontsize, morph):
         writer = fitz.TextWriter(page.rect)
         writer.append(origin, text, font=fitz.Font("helv"), fontsize=fontsize)
         writer.write_text(page, render_mode=3, color=(0, 0, 0), morph=morph)
+
+
+def _save_searchable(doc, path) -> None:
+    """Save with embedded fonts cut to the glyphs the text layer uses."""
+    try:
+        doc.subset_fonts()  # a math fallback font is ~200 KB whole, a few KB subset
+    except Exception as exc:  # a full font is larger but still correct
+        logging.getLogger(__name__).warning("Font subsetting failed; saving full fonts: %s", exc)
+    doc.save(path, garbage=3, deflate=True)
 
 
 def _covered_fraction(rect_coords, rects, width, height) -> float:
@@ -206,7 +216,7 @@ class PDFHandler:
                     if _covered_fraction(rect_coords, visible, width, height) < 0.5:
                         self._draw_invisible_text(page, rect_coords, text, width, height)
 
-            new_doc.save(output_pdf_path, garbage=3, deflate=True)
+            _save_searchable(new_doc, output_pdf_path)
         finally:
             new_doc.close()
             doc.close()
@@ -258,7 +268,7 @@ class PDFHandler:
                         self._draw_invisible_text(
                             new_page, rect_coords, text, width, height
                         )
-            new_doc.save(output_pdf_path)
+            _save_searchable(new_doc, output_pdf_path)
         finally:
             new_doc.close()
 

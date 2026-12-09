@@ -388,3 +388,17 @@ def test_embed_places_text_on_the_displayed_rotated_page(pdf_handler: PDFHandler
         word = _words(page)["TOPLEFT"]
         target = fitz.Rect(box[0] * displayed[0], box[1] * displayed[1], box[2] * displayed[0], box[3] * displayed[1])
         assert abs(word & target) / abs(word) > 0.9
+
+
+def test_embed_subsets_fallback_fonts(pdf_handler: PDFHandler, tmp_path: Path):
+    src_path, out_path = tmp_path / "scan.pdf", tmp_path / "out.pdf"
+    with fitz.open() as src:
+        src.new_page(width=600, height=400)
+        src.save(src_path)
+
+    # ⟷ needs the math fallback font, which is about 200 KB when embedded whole.
+    pdf_handler.embed_structured_text(str(src_path), str(out_path), {0: [([0.1, 0.1, 0.5, 0.2], "a ⟷ b")]})
+
+    assert out_path.stat().st_size < 60_000
+    with fitz.open(out_path) as out:
+        assert "⟷" in out[0].get_text()
