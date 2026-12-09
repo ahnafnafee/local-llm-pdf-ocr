@@ -318,6 +318,7 @@ class TestProcessOptions:
     @pytest.mark.parametrize("field, value", [
         ("page_timeout", "-1"), ("page_max_tokens", "0"),
         ("crop_timeout", "slow"), ("crop_max_tokens", "1.5"),
+        ("page_timeout", "nan"), ("crop_timeout", "NaN"),
     ])
     def test_bad_llm_limit_400(self, client, field, value):
         resp = _post(client, **{field: value})
@@ -467,6 +468,19 @@ class TestOptionForwarding:
         assert resp.status_code == 200, resp.text
         backend = calls["init"]["grounded_backend"]
         assert backend.timeout_s == 900.0 and backend.max_tokens == 4096
+
+    def test_blank_image_dim_uses_profile_size(self, recorder):
+        client, calls = recorder
+        resp = _post(client, engine="hybrid", model="paddleocr-vl-1.8", max_image_dim="")
+        assert resp.status_code == 200, resp.text
+        assert calls["run"]["max_image_dim"] == 1024  # no reachable catalog: profile size
+
+    def test_explicit_image_dim_is_clamped_and_forwarded(self, recorder):
+        client, calls = recorder
+        assert _post(client, engine="hybrid", max_image_dim="640").status_code == 200
+        assert calls["run"]["max_image_dim"] == 640
+        assert _post(client, engine="hybrid", max_image_dim="99999").status_code == 200
+        assert calls["run"]["max_image_dim"] == 4096
 
     def test_text_engine_sets_text_only(self, recorder):
         client, calls = recorder

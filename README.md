@@ -262,7 +262,7 @@ uv run local-llm-pdf-ocr input.pdf output_ocr.pdf
 | `--concurrency <int>`     | Parallel in-flight LLM requests (default: 2), including grounded mode. Queuing servers hold excess requests; servers that run requests in parallel need more KV-cache memory. Raise cautiously when your server has headroom. |
 | `--no-refine`             | Skip per-box crop re-OCR (faster, less robust on tables/multi-column) |
 | `--text-only`             | Fast path: OCR each page's full text and write it as plain text, skipping Surya layout detection, DP alignment, and crop re-OCR entirely (no detection-model load). Naturally parallel (raise `--concurrency`). Output defaults to `<input_stem>_ocr.txt`. |
-| `--max-image-dim <int>`   | Longest-edge px cap for page images (default: 2048; see note below)   |
+| `--max-image-dim <int>`   | Longest-edge px cap for page images (default: auto; see note below)   |
 | `--dense-mode {auto,always,never}` | `auto` (default) switches to per-box OCR for dense pages, table/diagram layouts, or ambiguous alignment. Single-column pages retry after any alignment gap; column layouts retry below half their boxes matched (both require at least eight boxes). `always` forces per-box OCR; `never` keeps the full-page path. Region OCR costs more requests but avoids shifting text into neighboring form fields. |
 | `--dense-threshold <int>` | In `auto` dense-mode, pages with more than this many detected boxes use per-box OCR (default: 60). |
 | `--min-box-confidence <float>` | Drop detected layout boxes below this confidence before alignment and per-box OCR (hybrid path only; default: keep all). Surya's confidence is normalized per page. Cuts junk detections that mislead alignment and burn LLM calls in dense mode. |
@@ -307,7 +307,7 @@ uv run local-llm-pdf-ocr scan.pdf --format html --html-inline-images
 uv run local-llm-pdf-ocr scan.pdf --text-only --concurrency 8
 ```
 
-> **Note on `--max-image-dim`**: the default 2048-pixel cap preserves detail for LightOnOCR-3. Smaller models or servers with limited context may need a lower cap; choose it for the model and server you run.
+> **Note on `--max-image-dim`**: by default the cap is the model profile's size (2048 pixels for LightOnOCR-3, 1024 for other models), reduced when the server's model catalog advertises a context window too small for that image plus the page output budget (vLLM `max_model_len`, LiteLLM `max_input_tokens`). An explicit value, or the web UI's *Max image dim* field, always wins. Set it for models whose image tokens cover fewer than 28×28 pixels, or for small VLMs that fail on large inputs.
 
 ### Two pipeline paths
 

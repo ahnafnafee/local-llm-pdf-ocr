@@ -64,6 +64,12 @@ def test_non_positive_limits_are_rejected(kwarg):
         OCRProcessor(model="vision", client=SimpleNamespace(), **{kwarg: 0})
 
 
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_non_finite_timeouts_are_rejected(value):
+    with pytest.raises(ValueError, match="page_timeout_s"):
+        OCRProcessor(model="vision", client=SimpleNamespace(), page_timeout_s=value)
+
+
 async def test_crop_retry_discards_repeatedly_truncated_text():
     from unittest.mock import AsyncMock
     from pdf_ocr.inference import IncompleteCompletionError

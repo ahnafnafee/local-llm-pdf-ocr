@@ -94,7 +94,7 @@ def _parse_limit(raw: str, name: str, cast, hi):
         v = cast(raw)
     except ValueError:
         raise _OptionError(f"{name} must be a positive {cast.__name__}; got {raw!r}")
-    if v <= 0:
+    if not v > 0:  # also rejects NaN, which compares false
         raise _OptionError(f"{name} must be greater than 0; got {raw!r}")
     return min(hi, v)
 
@@ -221,7 +221,7 @@ async def process_pdf(
     dpi: int = Form(200),
     pages: str = Form(""),
     concurrency: int = Form(0),
-    max_image_dim: int = Form(2048),
+    max_image_dim: str = Form(""),
     refine: bool = Form(True),
     dense_mode: str = Form("auto"),
     dense_threshold: int = Form(60),
@@ -296,7 +296,8 @@ async def process_pdf(
 
     # --- clamp numeric bounds server-side (frontend limits are courtesy only) ---
     dpi = _clamp_int(dpi, 72, 600, 200)
-    max_image_dim = _clamp_int(max_image_dim, 256, 4096, 2048)
+    # Blank = auto: the model profile's size, capped by the advertised context window.
+    max_image_dim = _clamp_int(max_image_dim, 256, 4096, 2048) if max_image_dim.strip() else None
     dense_threshold = _clamp_int(dense_threshold, 1, 100000, 60)
     if concurrency and concurrency > 0:
         concurrency = max(1, min(16, concurrency))
@@ -358,6 +359,7 @@ async def process_pdf(
         # that don't expose /v1/models).
         if verify_model and os.getenv("OCR_VERIFY_MODEL", "1") != "0":
             await backend.ensure_model_available()
+        max_image_dim = await backend.fit_image_dim(max_image_dim)
 
         pipeline = OCRPipeline(
             aligner=await _get_aligner() if not (is_text or is_grounded) else None,

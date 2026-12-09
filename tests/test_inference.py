@@ -341,3 +341,61 @@ async def test_structured_output_does_not_retry_model_errors():
                 timeout=2, max_tokens=10, temperature=0,
             )
     assert len(requests) == 1
+
+
+class TestImageDimForContext:
+    def test_profile_size_kept_when_it_fits(self):
+        from pdf_ocr.inference import image_dim_for_context
+        assert image_dim_for_context(16384, 6144, 1024) == 1024
+
+    def test_small_window_caps_size_to_multiple_of_64(self):
+        from pdf_ocr.inference import image_dim_for_context
+        # (4096 - 2048 - 512) tokens * 784 px/token -> 1097 px, floored to 1088.
+        assert image_dim_for_context(4096, 2048, 2048) == 1088
+
+    def test_exhausted_window_keeps_minimum(self):
+        from pdf_ocr.inference import MIN_IMAGE_DIM, image_dim_for_context
+        assert image_dim_for_context(2048, 6144, 1024) == MIN_IMAGE_DIM
+
+
+def _catalog_adapter(handler):
+    sdk = AsyncOpenAI(base_url="http://inference.test/v1", api_key="k", max_retries=0,
+                      http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    return OpenAICompatibleClient(LLMConfig("http://inference.test/v1"), sdk_client=sdk)
+
+
+@pytest.mark.parametrize("field", ["max_model_len", "max_input_tokens", "context_length"])
+async def test_context_window_reads_advertised_field(field):
+    adapter = _catalog_adapter(lambda request: httpx.Response(200, json={"object": "list", "data": [
+        {"id": "other", "object": "model", field: 999},
+        {"id": "OCR-Model", "object": "model", field: 16384},
+    ]}))
+    assert await adapter.context_window("ocr-model") == 16384
+
+
+@pytest.mark.parametrize("response", [
+    httpx.Response(200, json={"object": "list", "data": [{"id": "ocr", "object": "model"}]}),
+    httpx.Response(404, json={"error": {"message": "no catalog"}}),
+])
+async def test_context_window_unknown_is_none(response):
+    adapter = _catalog_adapter(lambda request: response)
+    assert await adapter.context_window("ocr") is None
+
+
+async def test_explicit_image_dim_wins_and_unknown_window_keeps_profile():
+    from pdf_ocr.inference import resolve_max_image_dim
+
+    small = SimpleNamespace(context_window=AsyncMock(return_value=4096))
+    assert await resolve_max_image_dim(small, "m", requested=3000, preferred=2048, output_tokens=2048) == 3000
+    small.context_window.assert_not_awaited()
+    assert await resolve_max_image_dim(small, "m", requested=None, preferred=2048, output_tokens=2048) == 1088
+    injected = SimpleNamespace()  # VisionClient without context discovery
+    assert await resolve_max_image_dim(injected, "m", requested=None, preferred=2048, output_tokens=2048) == 2048
+
+
+async def test_grounded_fit_keeps_constructor_size():
+    window = SimpleNamespace(context_window=AsyncMock(return_value=4096))
+    explicit = PromptedGroundedOCR(model="qwen3-vl", client=window, max_image_dim=3000)
+    assert await explicit.fit_image_dim() == 3000
+    auto = PromptedGroundedOCR(model="qwen3-vl", client=window, max_tokens=2048)
+    assert await auto.fit_image_dim() == 1024 and auto.max_image_dim == 1024

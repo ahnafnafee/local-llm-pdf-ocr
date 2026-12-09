@@ -264,7 +264,18 @@ class TestLLMLimitFlags:
     @pytest.mark.parametrize("argv", [
         ("--page-timeout", "0"), ("--crop-timeout", "-5"),
         ("--page-max-tokens", "1.5"), ("--crop-max-tokens", "-1"),
+        ("--page-timeout", "nan"), ("--crop-timeout", "inf"),
     ])
     def test_invalid_limits_rejected(self, argv):
         with pytest.raises(SystemExit):
             self._parse(*argv)
+
+
+class TestMaxImageDimFlag:
+    def test_default_is_auto(self):
+        assert build_parser().parse_args(["input.pdf"]).max_image_dim is None
+
+    def test_explicit_value_and_rejects_nonpositive(self):
+        assert build_parser().parse_args(["input.pdf", "--max-image-dim", "640"]).max_image_dim == 640
+        with pytest.raises(SystemExit):
+            build_parser().parse_args(["input.pdf", "--max-image-dim", "0"])

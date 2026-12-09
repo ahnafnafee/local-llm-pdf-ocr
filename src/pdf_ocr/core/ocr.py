@@ -17,6 +17,7 @@ from pdf_ocr.inference import (
     OpenAICompatibleClient,
     VisionClient,
     ensure_model_available,
+    resolve_max_image_dim,
 )
 from pdf_ocr.utils.image import crop_for_ocr
 from pdf_ocr.core.profiles import resolve_profile
@@ -135,8 +136,8 @@ class OCRProcessor:
         for name, value in (("PAGE_TIMEOUT_S", page_timeout_s), ("PAGE_MAX_TOKENS", page_max_tokens),
                             ("CROP_TIMEOUT_S", crop_timeout_s), ("CROP_MAX_TOKENS", crop_max_tokens)):
             if value is not None:
-                if value <= 0:
-                    raise ValueError(f"{name.lower()} must be positive; got {value!r}")
+                if not 0 < value < float("inf"):  # rejects NaN and inf too
+                    raise ValueError(f"{name.lower()} must be finite and positive; got {value!r}")
                 setattr(self, name, value)
         self.api_base = config.api_base
         self.model = config.model
@@ -165,6 +166,13 @@ class OCRProcessor:
     async def ensure_model_available(self) -> None:
         """Verify the server advertises the configured model ID."""
         await ensure_model_available(self.client, self.model)
+
+    async def fit_image_dim(self, requested: int | None = None) -> int:
+        """Page-image size: `requested`, else the profile size capped by the context window."""
+        return await resolve_max_image_dim(
+            self.client, self.model, requested=requested,
+            preferred=self.profile.max_image_dim, output_tokens=self.PAGE_MAX_TOKENS,
+        )
 
     async def ensure_model_loaded(self) -> None:
         """Compatibility alias; availability does not imply memory residency."""
