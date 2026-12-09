@@ -627,7 +627,7 @@ class OCRPipeline:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
         out = [(bbox, results.get(i, "")) for i, (bbox, _) in enumerate(structured)]
-        _trim_neighbor_bleed(out)
+        await self._trim_confirmed_bleed(image_b64, out, semaphore)
         cleared = _drop_overlap_duplicates(out)
         if cleared:
             logging.info(
@@ -635,6 +635,30 @@ class OCRPipeline:
                 "by an overlapping box.", cleared,
             )
         return out
+
+    async def _trim_confirmed_bleed(
+        self, image_b64: str, out: list[tuple[list[float], str]], semaphore: asyncio.Semaphore,
+    ) -> int:
+        """Apply each bleed candidate only when a re-read of that box, with
+        the suspected neighbor painted out, no longer holds the shared words.
+        Mutates ``out``; returns the number of boxes trimmed."""
+        candidates = {}
+        for cand in _neighbor_bleed_candidates(out):
+            candidates.setdefault(cand[0], cand)  # one confirmation per box
+
+        async def confirm(idx, kept, other, shared, at_end):
+            async with semaphore:
+                reread = await self._ocr_region(image_b64, out[idx][0], [out[other][0]])
+            norm = [n for _, n in _bleed_words(reread)[1]]
+            still = norm[-len(shared):] == shared if at_end else norm[:len(shared)] == shared
+            return idx, kept, not still
+
+        trimmed = 0
+        for idx, kept, confirmed in await asyncio.gather(*(confirm(*c) for c in candidates.values())):
+            if confirmed:
+                out[idx] = (out[idx][0], kept)
+                trimmed += 1
+        return trimmed
 
     async def _refine_uncertain(
         self,
@@ -845,36 +869,35 @@ def _box_overlap_ratio(a: list[float], b: list[float]) -> float:
     return (ix1 - ix0) * (iy1 - iy0) / smaller
 
 
-def _trim_neighbor_bleed(page_boxes: list[tuple[list[float], str]]) -> int:
+def _bleed_words(text: str) -> tuple[list[str], list[tuple[int, str]]]:
+    # (token index, normalized word); punctuation-only tokens carry no word.
+    tokens = text.split()
+    normed = ((k, re.sub(r"\W+", "", t.lower())) for k, t in enumerate(tokens))
+    return tokens, [(k, n) for k, n in normed if n]
+
+
+def _neighbor_bleed_candidates(
+    page_boxes: list[tuple[list[float], str]],
+) -> list[tuple[int, str, int, list[str], bool]]:
     """
-    Mutate ``page_boxes`` in place: remove a vertically adjacent line's
-    text that bled into a box's read. Returns the number of boxes trimmed.
+    Find reads that may hold a vertically adjacent line's text.
 
     A crop's padding (and unmasked handwriting pages) can show the top of
     the next line or the bottom of the previous one, and the VLM then
     transcribes it too: box A reads "...does not have an upper bound"
-    while box B below reads "have an upper bound". When A's words end
-    with all of B's words (or B's start with all of A's), those words are
-    cut from the read that borrowed them. Exact word matching only, at
-    least two words, never a whole read.
+    while box B below reads "have an upper bound". When A's words end with
+    all of B's words (or B's start with all of A's), A (or B) may have
+    borrowed them. Shared words alone do not prove it ("Total amount"
+    above "Total amount due"), so each candidate needs confirmation before
+    the trim is applied. Exact word matching only, at least two words,
+    never a whole read.
+
+    Returns ``(index, trimmed_text, neighbor_index, shared_words, at_end)``
+    tuples; ``at_end`` says the shared words end the read rather than start it.
     """
-    def words(text: str) -> tuple[list[str], list[tuple[int, str]]]:
-        # (token index, normalized word); punctuation-only tokens carry no word.
-        tokens = text.split()
-        normed = ((k, re.sub(r"\W+", "", t.lower())) for k, t in enumerate(tokens))
-        return tokens, [(k, n) for k, n in normed if n]
-
-    def borrowed(box, full: str, kept: str, other_box, other: str) -> bool:
-        # Shared words alone do not show bleed ("Total amount" above "Total amount
-        # due"): the trimmed read must match the neighbor's glyph density per box
-        # width better than the full read does.
-        density = len(other) / (other_box[2] - other_box[0])
-        width = box[2] - box[0]
-        return abs(len(kept) / width - density) < abs(len(full) / width - density)
-
-    trimmed = 0
-    for i, (a_box, _a) in enumerate(page_boxes):
-        for j, (b_box, _b) in enumerate(page_boxes):
+    candidates = []
+    for i, (a_box, a_text) in enumerate(page_boxes):
+        for j, (b_box, b_text) in enumerate(page_boxes):
             a_h, b_h = a_box[3] - a_box[1], b_box[3] - b_box[1]
             x_overlap = min(a_box[2], b_box[2]) - max(a_box[0], b_box[0])
             narrower = min(a_box[2] - a_box[0], b_box[2] - b_box[0])
@@ -884,21 +907,14 @@ def _trim_neighbor_bleed(page_boxes: list[tuple[list[float], str]]) -> int:
             if (i == j or narrower <= 0 or x_overlap < 0.5 * narrower or b_box[1] <= a_box[1]
                     or not -0.5 * min(a_h, b_h) < v_overlap < 0.5 * min(a_h, b_h)):
                 continue
-            a_tokens, a_words = words(page_boxes[i][1])
-            b_tokens, b_words = words(page_boxes[j][1])
+            a_tokens, a_words = _bleed_words(a_text)
+            b_tokens, b_words = _bleed_words(b_text)
             a_norm, b_norm = [n for _, n in a_words], [n for _, n in b_words]
-            a_text, b_text = page_boxes[i][1], page_boxes[j][1]
             if len(b_norm) >= 2 and len(a_norm) > len(b_norm) and a_norm[-len(b_norm):] == b_norm:
-                kept = " ".join(a_tokens[:a_words[-len(b_norm)][0]])
-                if borrowed(a_box, a_text, kept, b_box, b_text):
-                    page_boxes[i] = (a_box, kept)
-                    trimmed += 1
+                candidates.append((i, " ".join(a_tokens[:a_words[-len(b_norm)][0]]), j, b_norm, True))
             elif len(a_norm) >= 2 and len(b_norm) > len(a_norm) and b_norm[:len(a_norm)] == a_norm:
-                kept = " ".join(b_tokens[b_words[len(a_norm) - 1][0] + 1:])
-                if borrowed(b_box, b_text, kept, a_box, a_text):
-                    page_boxes[j] = (b_box, kept)
-                    trimmed += 1
-    return trimmed
+                candidates.append((j, " ".join(b_tokens[b_words[len(a_norm) - 1][0] + 1:]), i, a_norm, False))
+    return candidates
 
 
 def _drop_overlap_duplicates(

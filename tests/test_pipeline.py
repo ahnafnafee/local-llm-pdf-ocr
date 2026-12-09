@@ -1071,27 +1071,45 @@ class TestTextOnly:
 
 
 
-def test_neighbor_bleed_is_trimmed_from_the_borrowing_read():
-    from pdf_ocr.pipeline import _trim_neighbor_bleed
+def test_neighbor_bleed_candidates_need_both_lines_to_share_whole_words():
+    from pdf_ocr.pipeline import _neighbor_bleed_candidates
 
     boxes = [
         ([0.05, 0.136, 0.90, 0.203], "processes are finite, but the data does not have an upper bound"),
         ([0.09, 0.190, 0.51, 0.229], "have an upper bound."),
         ([0.05, 0.300, 0.90, 0.340], "comparatively, p. 2 - the input data"),
-        ([0.05, 0.330, 0.90, 0.370], "the input data needs formatting"),
-        ([0.05, 0.600, 0.90, 0.640], "upper bound"),
+        ([0.05, 0.330, 0.90, 0.370], "the input data needs formatting"),  # partial overlap of words
+        ([0.05, 0.600, 0.90, 0.640], "upper bound"),  # not adjacent
     ]
-    assert _trim_neighbor_bleed(boxes) == 1
-    assert boxes[0][1] == "processes are finite, but the data does not"
-    assert boxes[1][1] == "have an upper bound."
-    assert boxes[2][1] == "comparatively, p. 2 - the input data"
-    assert boxes[3][1] == "the input data needs formatting"  # partial overlap of words: kept
-    assert boxes[4][1] == "upper bound"
+    assert _neighbor_bleed_candidates(boxes) == [
+        (0, "processes are finite, but the data does not", 1, ["have", "an", "upper", "bound"], True),
+    ]
 
 
-def test_repeated_prefix_on_the_next_line_is_kept_when_it_fits_its_box():
-    from pdf_ocr.pipeline import _trim_neighbor_bleed
+async def test_bleed_is_trimmed_only_when_a_masked_reread_drops_the_shared_words():
+    import asyncio
+    from types import SimpleNamespace
+    from pdf_ocr.pipeline import OCRPipeline
 
-    boxes = [([0.1, 0.10, 0.8, 0.13], "Total amount"), ([0.1, 0.14, 0.8, 0.17], "Total amount due")]
-    assert _trim_neighbor_bleed(boxes) == 0
-    assert [t for _, t in boxes] == ["Total amount", "Total amount due"]
+    rereads = {
+        (0.05, 0.136): "processes are finite, but the data does not",  # bleed confirmed
+        (0.1, 0.14): "Total amount payable",  # genuine repeat: kept
+    }
+
+    async def ocr_region(image, bbox, mask_boxes=None):
+        assert mask_boxes  # the suspected neighbor is painted out
+        return rereads[(bbox[0], bbox[1])]
+
+    out = [
+        ([0.05, 0.136, 0.90, 0.203], "processes are finite, but the data does not have an upper bound"),
+        ([0.09, 0.190, 0.51, 0.229], "have an upper bound."),
+        ([0.1, 0.10, 0.8, 0.13], "Total amount"),
+        ([0.1, 0.14, 0.8, 0.17], "Total amount payable"),
+    ]
+    fake = SimpleNamespace(_ocr_region=ocr_region)
+    trimmed = await OCRPipeline._trim_confirmed_bleed(fake, "img", out, asyncio.Semaphore(2))
+    assert trimmed == 1
+    assert [t for _, t in out] == [
+        "processes are finite, but the data does not", "have an upper bound.",
+        "Total amount", "Total amount payable",
+    ]
