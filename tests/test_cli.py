@@ -264,6 +264,7 @@ class TestLLMLimitFlags:
     @pytest.mark.parametrize("argv", [
         ("--page-timeout", "0"), ("--crop-timeout", "-5"),
         ("--page-max-tokens", "1.5"), ("--crop-max-tokens", "-1"),
+        ("--page-timeout", "nan"), ("--crop-timeout", "inf"),
     ])
     def test_invalid_limits_rejected(self, argv):
         with pytest.raises(SystemExit):

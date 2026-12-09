@@ -31,8 +31,8 @@ def _positive(cast):
             value = cast(raw)
         except ValueError:
             raise argparse.ArgumentTypeError(f"expected a {cast.__name__}, got {raw!r}")
-        if value <= 0:
-            raise argparse.ArgumentTypeError(f"must be greater than 0, got {raw!r}")
+        if not 0 < value < float("inf"):  # rejects NaN and inf too
+            raise argparse.ArgumentTypeError(f"must be a finite number greater than 0, got {raw!r}")
         return value
     parse.__name__ = cast.__name__
     return parse

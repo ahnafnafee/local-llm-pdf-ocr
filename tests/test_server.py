@@ -318,6 +318,7 @@ class TestProcessOptions:
     @pytest.mark.parametrize("field, value", [
         ("page_timeout", "-1"), ("page_max_tokens", "0"),
         ("crop_timeout", "slow"), ("crop_max_tokens", "1.5"),
+        ("page_timeout", "nan"), ("crop_timeout", "NaN"),
     ])
     def test_bad_llm_limit_400(self, client, field, value):
         resp = _post(client, **{field: value})

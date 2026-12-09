@@ -136,8 +136,8 @@ class OCRProcessor:
         for name, value in (("PAGE_TIMEOUT_S", page_timeout_s), ("PAGE_MAX_TOKENS", page_max_tokens),
                             ("CROP_TIMEOUT_S", crop_timeout_s), ("CROP_MAX_TOKENS", crop_max_tokens)):
             if value is not None:
-                if value <= 0:
-                    raise ValueError(f"{name.lower()} must be positive; got {value!r}")
+                if not 0 < value < float("inf"):  # rejects NaN and inf too
+                    raise ValueError(f"{name.lower()} must be finite and positive; got {value!r}")
                 setattr(self, name, value)
         self.api_base = config.api_base
         self.model = config.model
