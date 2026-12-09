@@ -29,7 +29,7 @@ uv run local-llm-pdf-ocr input.pdf --format html --html-hover-text        # HTML
 uv run local-llm-pdf-ocr input.pdf --min-box-confidence 0.2               # drop boxes weaker than 20% of each page's best before alignment
 uv run local-llm-pdf-ocr input.pdf out.md                               # Markdown output (extension wins over --format)
 uv run local-llm-pdf-ocr input.pdf -v                                   # verbose debug logging
-uv run uvicorn pdf_ocr.server:app --reload --port 8000        # web UI at http://localhost:8000
+uv run local-llm-pdf-ocr serve                                 # web UI at http://localhost:8000, opens the browser (--port, --host, --no-open, --reload)
 ```
 
 Debug/inspection tools live in `scripts/` (`visualize_bboxes.py`, `debug_alignment.py`, `verify_output.py`, `inspect_pdf.py`, etc.) and are run with `uv run scripts/<name>.py <args>`.

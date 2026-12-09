@@ -76,7 +76,7 @@ The web UI keeps the common path short: lay your files on the glass, pick an eng
 
 You need a vision model served through an OpenAI-compatible API, such as [Ollama](https://docs.ollama.com/api/openai-compatibility), [vLLM](https://docs.vllm.ai/en/latest/serving/online_serving/) or [llama.cpp](https://github.com/ggml-org/llama.cpp/tree/master/tools/server). By default the tool uses `http://localhost:1234/v1` and `lightonai/LightOnOCR-3-4B`.
 
-Install the CLI and web server as a [`uv`](https://github.com/astral-sh/uv) tool (the installer adds uv when it is missing):
+Install the `local-llm-pdf-ocr` CLI as a [`uv`](https://github.com/astral-sh/uv) tool. The installer adds uv when it is missing, and the CLI includes the web dashboard:
 
 ```bash
 # macOS / Linux
@@ -88,12 +88,14 @@ curl -fsSL https://github.com/ahnafnafee/local-llm-pdf-ocr/releases/latest/downl
 irm https://github.com/ahnafnafee/local-llm-pdf-ocr/releases/latest/download/install.ps1 | iex
 ```
 
-Then, in a new terminal:
+Then, in a new terminal, use the CLI either way:
 
 ```bash
-local-llm-pdf-ocr-server     # web UI at http://localhost:8000
-local-llm-pdf-ocr scan.pdf   # writes the searchable scan_ocr.pdf
+local-llm-pdf-ocr serve      # open the web dashboard in your browser
+local-llm-pdf-ocr scan.pdf   # or OCR a file directly: writes the searchable scan_ocr.pdf
 ```
+
+`serve` starts the dashboard on `http://localhost:8000` and opens it once it is ready; `--port`, `--host` and `--no-open` change that. The CLI runs on Linux, macOS and Windows, and CI checks it on all three.
 
 To use another server or model, add it in the web UI's server manager, set it in `.env`, or pass `--api-base` and `--model`. See [configuration](docs/user-guide.md#configuration), [installation from source](docs/user-guide.md#installation) and the [full CLI reference](docs/user-guide.md#2--command-line-interface-cli).
 

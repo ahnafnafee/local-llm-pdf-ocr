@@ -88,7 +88,7 @@ curl -fsSL https://github.com/ahnafnafee/local-llm-pdf-ocr/releases/latest/downl
 irm https://github.com/ahnafnafee/local-llm-pdf-ocr/releases/latest/download/install.ps1 | iex
 ```
 
-Pass a release number to pin one: `sh -s 0.4.0` on macOS or Linux, or `& ([scriptblock]::Create((irm <url>))) 0.4.0` in PowerShell. Then run `local-llm-pdf-ocr --help` or `local-llm-pdf-ocr-server` in a new terminal.
+Pass a release number to pin one: `sh -s 0.4.0` on macOS or Linux, or `& ([scriptblock]::Create((irm <url>))) 0.4.0` in PowerShell. Then run `local-llm-pdf-ocr --help`, or `local-llm-pdf-ocr serve` for the dashboard, in a new terminal.
 
 **From source**, managed with [`uv`](https://github.com/astral-sh/uv) for lightning-fast dependency management:
 
@@ -129,11 +129,14 @@ Pass a release number to pin one: `sh -s 0.4.0` on macOS or Linux, or `& ([scrip
 
 A local web app with light and dark themes, live per-stage progress, a text preview and the **full option surface**. It loads no third-party resources: the Google Sans font ships with the package.
 
+Start it from the CLI. `serve` opens the dashboard in your browser once it is ready:
+
 ```bash
-uv run local-llm-pdf-ocr-server --port 8000
+local-llm-pdf-ocr serve                      # installed CLI, http://localhost:8000
+uv run local-llm-pdf-ocr serve --port 8010   # from a source checkout
 ```
 
-Open `http://localhost:8000`, then:
+`--host` sets the bind address, `--no-open` skips the browser and `--reload` restarts on code changes. The older `local-llm-pdf-ocr-server` command starts the same server without opening a browser. Then:
 
 1. **Drop** PDFs or images on the glass. Add more at any time, and remove any file from the list before you run.
 2. **Pick an engine**: Hybrid, Grounded or Text only. Advanced options show only the groups that apply.
@@ -349,7 +352,7 @@ Scores either path against the fixtures in `tests/fixtures/ground_truth_*.json`,
 local-llm-pdf-ocr/
 ├── src/pdf_ocr/
 │   ├── cli.py                 # CLI entry point (`local-llm-pdf-ocr`)
-│   ├── server.py              # FastAPI web server (`local-llm-pdf-ocr-server`, requires [web] extra)
+│   ├── server.py              # FastAPI web server (`local-llm-pdf-ocr serve`, requires [web] extra)
 │   ├── pipeline.py            # OCRPipeline orchestration seam (hybrid + grounded + text-only)
 │   ├── output.py              # Output-format dispatch (pdf / html / md / txt)
 │   ├── core/
