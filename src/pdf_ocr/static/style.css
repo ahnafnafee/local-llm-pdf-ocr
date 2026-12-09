@@ -128,7 +128,7 @@ button, input, select { font: inherit; color: inherit; }
     display: flex; flex-direction: column;
 }
 .card {
-    flex: 1 1 340px; min-width: 0;
+    flex: 1 1 380px; min-width: 0;
     background: var(--card); border: 1px solid var(--line); border-radius: 24px;
     box-shadow: var(--shadow); overflow: hidden; display: flex; flex-direction: column;
 }
@@ -245,6 +245,11 @@ select:disabled { opacity: 0.55; cursor: not-allowed; }
 @supports (appearance: base-select) {
     select, ::picker(select) { appearance: base-select; }
     select { display: flex; align-items: center; }
+    /* Selects with an explicit button truncate long names before the chevron. */
+    select > button {
+        all: unset; flex: 1; min-width: 0; display: block;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
     select::picker-icon { display: none; } /* the background chevron stays the one indicator */
     ::picker(select) {
         margin-top: 6px; padding: 4px; max-height: min(320px, 50vh); overflow-y: auto;

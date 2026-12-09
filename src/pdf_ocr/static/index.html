@@ -15,7 +15,7 @@
                     <span>local-llm-pdf-ocr</span>
                 </a>
                 <div class="topbar-tools">
-                    <span class="endpoint-pill" title="Vision model endpoint">Endpoint <b id="endpoint-host">checking…</b></span>
+                    <span class="endpoint-pill" title="Selected vision model server">Server <b id="endpoint-host">checking…</b></span>
                     <button id="theme-btn" class="round-btn" type="button" aria-label="Toggle color theme">
                         <svg id="moon-icon" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24" aria-hidden="true">
                             <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
@@ -96,7 +96,7 @@
                             <div class="field-body">
                                 <label class="field-label" for="server-select">Server</label>
                                 <div class="inline">
-                                    <select id="server-select"></select>
+                                    <select id="server-select"><button type="button"><selectedcontent></selectedcontent></button></select>
                                     <button class="square-btn" type="button" id="manage-servers"
                                             aria-label="Manage servers" title="Add, edit or remove servers">
                                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
@@ -104,7 +104,7 @@
                                 </div>
                                 <label class="field-label field-label-gap" for="model-select">Model</label>
                                 <div class="inline">
-                                    <select id="model-select" hidden></select>
+                                    <select id="model-select" hidden><button type="button"><selectedcontent></selectedcontent></button></select>
                                     <input type="text" id="model-input" class="model-other" aria-label="Model name"
                                            placeholder="Type a model name" autocomplete="off" />
                                     <button class="square-btn" type="button" id="refresh-models"

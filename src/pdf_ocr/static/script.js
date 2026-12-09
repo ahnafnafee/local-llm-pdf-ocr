@@ -267,6 +267,12 @@ const SERVER_KEY = 'ocr-server';
 let servers = [];
 let modelsRequest = 0;
 
+// Replace a select's options while keeping its styled <button> (see index.html).
+function setOptions(select, options) {
+    select.querySelectorAll('option').forEach(o => o.remove());
+    select.append(...options);
+}
+
 function shortEndpoint(url) {
     try { return new URL(url).host; } catch (e) { return url; }
 }
@@ -294,7 +300,7 @@ async function loadServers() {
         servers = [];
     }
     const wanted = serverSelect.value || localStorage.getItem(SERVER_KEY) || 'env';
-    serverSelect.replaceChildren(...servers.map(s => new Option(s.name, s.id)));
+    setOptions(serverSelect, servers.map(s => new Option(s.name, s.id)));
     serverSelect.value = servers.some(s => s.id === wanted) ? wanted : 'env';
     renderServerList();
     await loadModels();
@@ -313,7 +319,7 @@ function renderModels(models, fallback) {
         modelSelect.hidden = true;
         modelInput.value = current;
     } else {
-        modelSelect.replaceChildren(...models.map(m => new Option(m, m)), new Option('Other model…', OTHER_MODEL));
+        setOptions(modelSelect, [...models.map(m => new Option(m, m)), new Option('Other model…', OTHER_MODEL)]);
         modelSelect.hidden = false;
         modelSelect.value = models.includes(current) ? current : (current ? OTHER_MODEL : models[0]);
         if (modelSelect.value === OTHER_MODEL) modelInput.value = current;
