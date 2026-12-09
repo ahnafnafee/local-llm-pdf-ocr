@@ -436,7 +436,7 @@ def test_detection_cache_reuses_boxes_without_the_detector(tmp_path, monkeypatch
 
 
 def test_remote_detection_matches_the_local_box_shape(monkeypatch):
-    import httpx
+    import requests
     from pdf_ocr.core.aligner import HybridAligner
 
     sent = {}
@@ -453,7 +453,7 @@ def test_remote_detection_matches_the_local_box_shape(monkeypatch):
         sent.update(url=url, items=json["items"], auth=headers.get("Authorization"))
         return Response()
 
-    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setattr(requests, "post", post)
     import io
     from PIL import Image
     buf = io.BytesIO(); Image.new("RGB", (100, 200), "white").save(buf, "PNG")

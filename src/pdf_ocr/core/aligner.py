@@ -15,7 +15,7 @@ import logging
 from pathlib import Path
 from types import SimpleNamespace
 
-import httpx
+import requests
 
 from pdf_ocr.utils import tqdm_patch
 
@@ -104,7 +104,7 @@ class HybridAligner:
         ]
 
     def _detect_remote(self, images_bytes_list: list[bytes]) -> list:
-        response = httpx.post(
+        response = requests.post(
             self.detect_url,
             json={"items": [base64.b64encode(b).decode() for b in images_bytes_list]},
             headers={"Authorization": f"Bearer {self.api_key}"} if self.api_key else {},
