@@ -558,3 +558,17 @@ class TestOptionForwarding:
         resp = _post(client, engine="hybrid", dpi=99999)
         assert resp.status_code == 200, resp.text
         assert calls["run"]["dpi"] == 600
+
+
+async def test_send_progress_includes_stage_only_when_given():
+    from unittest.mock import AsyncMock
+
+    import pdf_ocr.server as server_mod
+
+    ws = AsyncMock()
+    manager = server_mod.ConnectionManager()
+    manager.active["c"] = ws
+    await manager.send_progress("c", "Detecting", 20, stage="detect")
+    await manager.send_progress("c", "Initializing...", 5)
+    assert ws.send_json.await_args_list[0].args[0] == {"status": "Detecting", "percent": 20, "stage": "detect"}
+    assert ws.send_json.await_args_list[1].args[0] == {"status": "Initializing...", "percent": 5}
