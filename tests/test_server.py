@@ -536,7 +536,9 @@ class TestOptionForwarding:
         client, calls = recorder
         resp = _post(client, engine="hybrid", model="paddleocr-vl-1.8", max_image_dim="")
         assert resp.status_code == 200, resp.text
-        assert calls["run"]["max_image_dim"] == 1024  # no reachable catalog: profile size
+        from pdf_ocr.core.profiles import resolve_profile
+        # No reachable catalog: the profile size stands.
+        assert calls["run"]["max_image_dim"] == resolve_profile("paddleocr-vl-1.8").max_image_dim
 
     def test_explicit_image_dim_is_clamped_and_forwarded(self, recorder):
         client, calls = recorder
