@@ -267,7 +267,7 @@ uv run local-llm-pdf-ocr input.pdf output_ocr.pdf
 | `--crop-timeout <sec>` / `--crop-max-tokens <int>` | Deadline and output-token cap for each crop/region LLM call (defaults: 60 s, 256). A region's total deadline is twice the crop timeout, including retries. |
 | `--api-base <url>`        | Override LLM API base URL                                             |
 | `--model <name>`          | Override LLM model name                                               |
-| `--model-profile <name>`  | Select native prompt/output conventions for a custom server alias: `auto`, `generic`, `olmocr`, `qwen3-vl`, `qwen3.5`, `lightonocr-3`, or `paddleocr-vl`. Also available under Advanced → Model preset. |
+| `--model-profile <name>`  | Select native prompt/output conventions for a custom server alias: `auto`, `generic`, `olmocr`, `qwen3-vl`, `qwen3.5`, `lightonocr-3`, `paddleocr-vl`, or `oxr`. Also available under Advanced → Model preset. |
 | `--no-verify-model`       | Skip checking the server's advertised model catalog. Use when the server lacks `/models` or does not advertise every usable model. |
 
 **Examples**:

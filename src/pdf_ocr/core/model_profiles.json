@@ -1,0 +1,41 @@
+{
+  "_about": "Model prompt/decoding conventions. Entries are matched in order: the first whose 'match' regex (case-insensitive) finds the model ID wins; no match uses 'generic'. Other keys are ModelProfile fields; keys starting with '_' are notes.",
+  "generic": {},
+  "lightonocr-3": {
+    "match": "lightonocr-3",
+    "image_first": true, "page_prompt": "", "crop_prompt": "",
+    "grounding_prompt": "grounding", "grounding_format": "lighton",
+    "temperature": 0.0, "grounded_temperature": 0.0, "grounded_retry_temperature": 0.2,
+    "native_layout": true, "verify_inline_identifiers": true,
+    "max_image_dim": 2048, "source_image_dim": 4096, "source_dpi": 400,
+    "sampling": {"top_p": 0.9}, "grounded_sampling": {"top_p": 0.9}
+  },
+  "paddleocr-vl": {
+    "match": "paddleocr-vl",
+    "image_first": true, "page_prompt": "OCR:", "crop_prompt": "OCR:",
+    "grounding_prompt": "Spotting:", "grounding_format": "paddle"
+  },
+  "olmocr": {
+    "match": "olmocr",
+    "temperature": 0.1, "crop_canvas_size": 1024
+  },
+  "oxr": {
+    "_source": "github.com/SoMarkAI/OXR oxr/model/prompts.py and client.py: layout-model crops, image first, greedy decoding, 150 dpi pages.",
+    "match": "(?:^|/)oxr(?:-|$)",
+    "image_first": true,
+    "page_prompt": "Recognize the whole page content of the image.",
+    "crop_prompt": "Recognize the content of the image.",
+    "sampling": {"top_p": 1.0}, "max_image_dim": 1664
+  },
+  "qwen3.5": {
+    "match": "qwen3[._]5",
+    "image_first": true, "grounded_temperature": 0.7,
+    "grounded_sampling": {"top_p": 0.8, "presence_penalty": 1.5},
+    "grounded_max_tokens": 8192
+  },
+  "qwen3-vl": {
+    "match": "qwen3",
+    "grounded_temperature": 0.7,
+    "grounded_sampling": {"top_p": 0.8, "presence_penalty": 1.5}
+  }
+}

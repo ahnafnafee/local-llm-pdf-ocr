@@ -13,6 +13,8 @@ import sys
 import time
 from pathlib import Path
 
+from pdf_ocr.core.profiles import profile_names
+
 from rich.console import Console
 from rich.progress import (
     BarColumn,
@@ -75,7 +77,7 @@ Examples:
     parser.add_argument("--pages", help="Page range to process, e.g., '1-3,5' (default: all)")
     parser.add_argument(
         "--model-profile", default=None,
-        choices=("auto", "generic", "olmocr", "qwen3-vl", "qwen3.5", "lightonocr-3", "paddleocr-vl"),
+        choices=("auto", *profile_names()),
         help="Model prompt/output conventions; auto detects known model IDs. "
              "Use an explicit profile for server aliases (or set LLM_MODEL_PROFILE).",
     )

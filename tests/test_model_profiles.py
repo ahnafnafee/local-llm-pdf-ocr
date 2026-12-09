@@ -1,5 +1,6 @@
 """Native model conventions must not leak into the transport contract."""
 
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -159,3 +160,42 @@ def test_paddle_rejects_unlocated_trailing_text():
     polygon = "".join(f"<|LOC_{n}|>" for n in [0, 0, 100, 0, 100, 100, 0, 100])
     with pytest.raises(ValueError, match="trailing text"):
         _parse_paddle_spotting(f"First{polygon}Unlocated second line", 0)
+
+
+@pytest.mark.parametrize("model,profile", [
+    ("oxr", "oxr"), ("SoMarkAI/OXR-1.0", "oxr"), ("cstr/OXR-1.0-GGUF", "oxr"),
+    ("warlockee/oxrl-nips-2026-ckpt-qwen2.5-3b", "generic"), ("boxr-ocr", "generic"),
+])
+def test_oxr_profile_matches_only_oxr_checkpoints(model, profile):
+    assert resolve_profile(model).name == profile
+
+
+def test_oxr_profile_sends_the_native_requests():
+    ocr = OCRProcessor(model="SoMarkAI/OXR-1.0")
+    assert ocr.crop_prompt == "Recognize the content of the image."
+    assert ocr.page_prompt == "Recognize the whole page content of the image."
+    assert ocr.client.image_first and ocr.temperature == 0.0
+    assert ocr.client.generation_options == {"top_p": 1.0}
+
+
+def test_user_profile_file_adds_and_overrides_models(tmp_path, monkeypatch):
+    path = tmp_path / "profiles.json"
+    path.write_text(json.dumps({
+        "my-ocr": {"match": "^acme/", "image_first": True, "crop_prompt": "Read it.",
+                   "sampling": {"top_p": 0.5}},
+        "olmocr": {"match": "olmocr", "temperature": 0.3},
+    }), encoding="utf-8")
+    monkeypatch.setenv("LLM_MODEL_PROFILES_FILE", str(path))
+
+    mine = resolve_profile("ACME/reader-2")
+    assert (mine.name, mine.crop_prompt, mine.sampling) == ("my-ocr", "Read it.", (("top_p", 0.5),))
+    assert resolve_profile("allenai/olmocr-2-7b").temperature == 0.3
+    assert resolve_profile("SoMarkAI/OXR-1.0").name == "oxr"
+
+
+def test_user_profile_file_rejects_unknown_fields(tmp_path, monkeypatch):
+    path = tmp_path / "profiles.json"
+    path.write_text('{"bad": {"temprature": 0.2}}', encoding="utf-8")
+    monkeypatch.setenv("LLM_MODEL_PROFILES_FILE", str(path))
+    with pytest.raises(ValueError, match="temprature"):
+        resolve_profile("anything")
