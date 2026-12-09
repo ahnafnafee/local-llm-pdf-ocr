@@ -44,6 +44,15 @@ def skip_model_verification(monkeypatch):
     monkeypatch.setattr(PromptedGroundedOCR, "ensure_model_available", AsyncMock())
 
 
+@pytest.fixture(autouse=True)
+def _no_model_catalog_lookup(monkeypatch):
+    """Offline tests must not query a real endpoint for its context window."""
+    from unittest.mock import AsyncMock
+    from pdf_ocr.inference import OpenAICompatibleClient
+
+    monkeypatch.setattr(OpenAICompatibleClient, "context_window", AsyncMock(return_value=None))
+
+
 @pytest.fixture
 def client(monkeypatch, skip_model_verification):
     """A TestClient with `OCRPipeline` stubbed to skip Surya / LLM."""

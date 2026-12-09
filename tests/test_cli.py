@@ -15,6 +15,15 @@ import pytest
 from pdf_ocr.cli import build_parser, format_duration, resolve_output_path
 
 
+@pytest.fixture(autouse=True)
+def _no_model_catalog_lookup(monkeypatch):
+    """Offline tests must not query a real endpoint for its context window."""
+    from unittest.mock import AsyncMock
+    from pdf_ocr.inference import OpenAICompatibleClient
+
+    monkeypatch.setattr(OpenAICompatibleClient, "context_window", AsyncMock(return_value=None))
+
+
 def test_grounded_empty_output_exits_with_actionable_error(monkeypatch, capsys, tmp_path):
     from unittest.mock import AsyncMock
 
