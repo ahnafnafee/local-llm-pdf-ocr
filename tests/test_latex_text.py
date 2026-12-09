@@ -28,3 +28,11 @@ def test_unknown_commands_outside_math_are_kept():
 
 def test_scripts_without_unicode_forms_keep_their_letters():
     assert latex_to_text(r"$ x_{QZ} $") == "xQZ"
+
+
+def test_html_tables_become_rows_of_text_and_document_brackets_stay():
+    from pdf_ocr.utils.latex_text import html_to_text
+
+    raw = '<table border="1"><tr><th>SU</th><th>static<br>dynamic</th></tr><tr><td>yes</td><td>a &amp; b</td></tr></table>'
+    assert html_to_text(raw) == "SU static dynamic\nyes a & b"
+    assert html_to_text("<new schema> and a < b > c") == "<new schema> and a < b > c"

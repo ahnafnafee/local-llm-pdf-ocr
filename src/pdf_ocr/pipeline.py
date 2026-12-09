@@ -727,7 +727,7 @@ class OCRPipeline:
 # --- helpers ----------------------------------------------------------------
 
 
-def _restore_page_context(regions, page_lines):
+def _restore_page_context(regions, page_lines, *, min_score: float = 0.88, margin: float = 0.08):
     """Recover context only when a region identifies a unique page-text span.
 
     Crop recognition anchors the location; length-only DP never supplies it.
@@ -766,8 +766,8 @@ def _restore_page_context(regions, page_lines):
             # anchor. A different nearby field must be a clearly worse match.
             competing = [r[0] for r in ranked[1:]
                          if r[4] != candidate and (r[3] <= start or r[2] >= end)]
-            if (score >= 0.88 and candidate != normalized
-                    and (not competing or score - max(competing) >= 0.08)):
+            if (score >= min_score and candidate != normalized
+                    and (not competing or score - max(competing) >= margin)):
                 crop = text
         result.append((bbox, crop))
     return result

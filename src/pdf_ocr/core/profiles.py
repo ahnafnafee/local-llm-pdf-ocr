@@ -32,6 +32,8 @@ class ModelProfile:
     crop_min_dim: int = 256
     # Rewrite inline LaTeX in transcriptions as Unicode text; a text layer holds what a reader types.
     latex_to_text: bool = True
+    # Drop HTML formatting tags (tables, <br>) that models use for layout.
+    html_to_text: bool = True
     # Hybrid LLM limits; None keeps OCRProcessor's defaults.
     page_timeout_s: float | None = None
     page_max_tokens: int | None = None

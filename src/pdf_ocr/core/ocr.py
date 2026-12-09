@@ -20,7 +20,7 @@ from pdf_ocr.inference import (
     resolve_max_image_dim,
 )
 from pdf_ocr.utils.image import crop_for_ocr
-from pdf_ocr.utils.latex_text import latex_to_text
+from pdf_ocr.utils.latex_text import html_to_text, latex_to_text
 from pdf_ocr.core.profiles import ModelProfile, resolve_profile
 
 
@@ -205,6 +205,8 @@ class OCRProcessor:
         if not text:
             return []
         body = _strip_yaml_front_matter(text)
+        if self.profile.html_to_text:
+            body = html_to_text(body)
         if self.profile.latex_to_text:
             body = latex_to_text(body)
         lines = [line.strip() for line in body.split("\n") if line.strip()]
@@ -271,6 +273,8 @@ class OCRProcessor:
         if not text:
             return ""
         body = _strip_yaml_front_matter(text)
+        if self.profile.html_to_text:
+            body = html_to_text(body)
         if self.profile.latex_to_text:
             body = latex_to_text(body)
         result = " ".join(line.strip() for line in body.split("\n") if line.strip())

@@ -5,6 +5,7 @@ Element-level OCR models often answer a text prompt with math markup
 must hold what a reader would type, so math spans become Unicode text.
 """
 
+import html
 import re
 
 _SYMBOLS = {
@@ -73,3 +74,21 @@ def latex_to_text(text: str) -> str:
                      lambda m: f" {'←' if m.group(1) == 'left' else '→'} {m.group(2)} ", out)
         out = re.sub(r"\\([A-Za-z]+)", lambda m: _SYMBOLS.get(m.group(1), m.group(0)), out)
     return re.sub(r"[ \t]+", " ", out).strip()
+
+
+_HTML_TAGS = r"table|thead|tbody|tfoot|caption|colgroup|col|tr|td|th|br|hr|p|div|span|b|i|u|s|em|strong|sup|sub|small|mark"
+_HTML_TAG = re.compile(rf"</?(?:{_HTML_TAGS})\b[^<>]*/?>", re.IGNORECASE)
+
+
+def html_to_text(text: str) -> str:
+    """Drop formatting tags (tables, line breaks, emphasis) that models emit.
+
+    Only known formatting tags are removed: angle-bracket text that belongs
+    to the document ("<new schema>", "a < b > c") is kept.
+    """
+    if "<" not in text:
+        return text
+    text = re.sub(r"</tr\s*>", "\n", text, flags=re.IGNORECASE)
+    text = _HTML_TAG.sub(" ", text)
+    text = html.unescape(text)
+    return "\n".join(re.sub(r"[ \t]+", " ", line).strip() for line in text.split("\n")).strip()
