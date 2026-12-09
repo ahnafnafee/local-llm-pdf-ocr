@@ -216,6 +216,25 @@ def _server_endpoint(server: str) -> tuple[str, str | None]:
         raise HTTPException(404, "Unknown server")
 
 
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def _require_trusted_host(request: Request) -> None:
+    """Server management only for this machine's own names, and only same-origin.
+
+    Checking Host defeats DNS rebinding, where a hostile site's name resolves to
+    127.0.0.1; checking Origin keeps other sites from posting even when Host matches.
+    Extra names (a LAN address the server is bound to) come from OCR_ALLOWED_HOSTS.
+    """
+    allowed = _LOOPBACK_HOSTS | {h.strip().lower() for h in os.getenv("OCR_ALLOWED_HOSTS", "").split(",") if h.strip()}
+    host = request.headers.get("host", "")
+    if (urlsplit(f"//{host}").hostname or "") not in allowed:
+        raise HTTPException(403, "Server management is only available from this machine's own address")
+    origin = request.headers.get("origin")
+    if origin and urlsplit(origin).netloc.lower() != host.lower():
+        raise HTTPException(403, "Cross-origin server management is not allowed")
+
+
 @app.get("/servers")
 async def list_servers():
     """Saved servers without their keys; the configured .env endpoint comes first."""
@@ -223,7 +242,8 @@ async def list_servers():
 
 
 @app.post("/servers")
-async def create_server(name: str = Body(...), api_base: str = Body(...), api_key: str = Body("")):
+async def create_server(request: Request, name: str = Body(...), api_base: str = Body(...), api_key: str = Body("")):
+    _require_trusted_host(request)
     try:
         return server_store.create(name, api_base, api_key)
     except ValueError as exc:
@@ -231,9 +251,10 @@ async def create_server(name: str = Body(...), api_base: str = Body(...), api_ke
 
 
 @app.put("/servers/{server_id}")
-async def update_server(server_id: str, name: str = Body(...), api_base: str = Body(...),
+async def update_server(request: Request, server_id: str, name: str = Body(...), api_base: str = Body(...),
                         api_key: str | None = Body(None)):
     """A null key keeps the saved one, unless the base URL changed."""
+    _require_trusted_host(request)
     try:
         return server_store.update(server_id, name, api_base, api_key)
     except ValueError as exc:
@@ -243,7 +264,8 @@ async def update_server(server_id: str, name: str = Body(...), api_base: str = B
 
 
 @app.delete("/servers/{server_id}")
-async def delete_server(server_id: str):
+async def delete_server(request: Request, server_id: str):
+    _require_trusted_host(request)
     try:
         server_store.delete(server_id)
     except KeyError:
@@ -538,6 +560,9 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000)")
     parser.add_argument("--reload", action="store_true", help="Enable auto-reload (development)")
     args = parser.parse_args()
+    if args.host not in _LOOPBACK_HOSTS | {"0.0.0.0", "::"}:
+        # A specific bind address is this machine's own name for server management.
+        os.environ["OCR_ALLOWED_HOSTS"] = ",".join(filter(None, [os.getenv("OCR_ALLOWED_HOSTS", ""), args.host]))
 
     uvicorn.run(
         "pdf_ocr.server:app",

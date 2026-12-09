@@ -598,6 +598,7 @@ def test_a_typed_api_key_reaches_any_endpoint_and_is_never_echoed(client, monkey
 @pytest.fixture
 def saved_servers(tmp_path, monkeypatch):
     monkeypatch.setenv("OCR_SERVERS_FILE", str(tmp_path / "servers.json"))
+    monkeypatch.setenv("OCR_ALLOWED_HOSTS", "testserver")  # TestClient's Host header
     return tmp_path / "servers.json"
 
 
@@ -655,3 +656,17 @@ def test_process_uses_the_saved_servers_url_and_key(recorder, saved_servers):
 def test_ui_assets_are_revalidated(client):
     assert client.get("/").headers["cache-control"] == "no-cache"
     assert client.get("/static/script.js").headers["cache-control"] == "no-cache"
+
+
+def test_server_management_rejects_rebound_and_cross_origin_requests(client, saved_servers, monkeypatch):
+    body = {"name": "Lab", "api_base": "https://lab.test/v1"}
+    rebound = client.post("/servers", json=body, headers={"Host": "evil.example:8000"})
+    assert rebound.status_code == 403
+    cross = client.post("/servers", json=body, headers={"Host": "127.0.0.1:8000", "Origin": "https://evil.example"})
+    assert cross.status_code == 403
+    same = client.post("/servers", json=body, headers={"Host": "127.0.0.1:8000", "Origin": "http://127.0.0.1:8000"})
+    assert same.status_code == 200, same.text
+    sid = same.json()["id"]
+    assert client.delete(f"/servers/{sid}", headers={"Host": "evil.example"}).status_code == 403
+    monkeypatch.setenv("OCR_ALLOWED_HOSTS", "192.168.1.20")
+    assert client.delete(f"/servers/{sid}", headers={"Host": "192.168.1.20:8000"}).status_code == 200
