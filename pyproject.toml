@@ -27,7 +27,8 @@ dependencies = [
     "python-dotenv>=1.2.1",
     "rich>=14.2.0",
     "tqdm>=4.67.1",
-    "surya-ocr>=0.17.0",
+    # 0.18+ removed surya.detection; wheel installs resolve without uv.lock.
+    "surya-ocr>=0.17.0,<0.18",
     "torch>=2.0.0",
     "torchvision>=0.15.0",
     "opencv-python-headless>=4.8.0",

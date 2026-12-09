@@ -1,0 +1,66 @@
+name: Bug report
+description: Report a reproducible problem with local-llm-pdf-ocr
+title: '[Bug] '
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Describe what happened and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the exact command or the web UI options you used.
+      placeholder: "1. Run `uv run local-llm-pdf-ocr input.pdf -v`.\n2. Describe the input file (scan, photo, handwriting, pages).\n3. Describe the output that is wrong."
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: local-llm-pdf-ocr version or commit
+      description: A release tag such as v0.3.0, or the output of `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: dropdown
+    id: interface
+    attributes:
+      label: Interface
+      options:
+        - Command line
+        - Web UI
+        - Python API
+    validations:
+      required: true
+  - type: dropdown
+    id: engine
+    attributes:
+      label: OCR engine
+      options:
+        - Hybrid (default)
+        - Grounded
+        - Text only
+        - Not sure
+  - type: input
+    id: server
+    attributes:
+      label: LLM server
+      description: For example, LM Studio, Ollama, vLLM, or llama.cpp.
+  - type: input
+    id: model
+    attributes:
+      label: Vision model
+      description: The model ID you passed with `--model` or `LLM_MODEL`.
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and GPU
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Run with `-v` for debug output. Remove API keys and private document text before posting.
+      render: text

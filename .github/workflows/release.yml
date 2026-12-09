@@ -7,12 +7,18 @@ name: Release
 #   2. PR is reviewed + merged to main.
 #   3. This workflow fires (push to main with pyproject.toml in the diff).
 #   4. If the version doesn't already have a matching tag, the job:
-#       a. builds the wheel + sdist (so a broken build never produces a tag),
-#       b. updates the @vX.Y.Z pin example in README.md,
-#       c. pushes that README commit to main,
-#       d. tags v<version>,
-#       e. creates a GitHub release with auto-generated notes and the wheel
-#          attached so users can `uv tool install <release-asset-url>` directly.
+#       a. runs the fast test tier and builds the wheel + sdist, so a failing
+#          suite or a broken build never produces a tag,
+#       b. signs build provenance for the wheel + sdist (Sigstore attestation),
+#       c. updates the @vX.Y.Z pin example in README.md,
+#       d. pushes that README commit to main,
+#       e. tags v<version>,
+#       f. creates a GitHub release with auto-generated notes, the wheel, the
+#          sdist, and the provenance bundle attached so users can
+#          `uv tool install --overrides <file> <release-asset-url>` (the file
+#          lists pyproject's [tool.uv] override-dependencies; install.yml
+#          exercises this path) and verify it with
+#          `gh attestation verify <file> --repo ahnafnafee/local-llm-pdf-ocr`.
 #
 # `workflow_dispatch` is kept as a manual override for retries / edge cases
 # (e.g., re-running after a transient network failure during release upload).
@@ -26,12 +32,21 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
+
+# Two pushes that touch pyproject.toml must never race to create the same tag.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   release:
+    if: github.repository == 'ahnafnafee/local-llm-pdf-ocr'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           # Use the default GITHUB_TOKEN; if main is branch-protected,
@@ -62,13 +77,31 @@ jobs:
 
       - name: Set up uv
         if: steps.ver.outputs.skip != 'true'
-        uses: astral-sh/setup-uv@v4
-        with:
-          enable-cache: true
+        # No uv cache: release tooling must not restore cross-run cache state.
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Run the fast test tier
+        if: steps.ver.outputs.skip != 'true'
+        run: |
+          uv sync --extra web
+          uv run pytest -m "not slow"
 
       - name: Build wheel + sdist
         if: steps.ver.outputs.skip != 'true'
         run: uv build
+
+      - name: Sign build provenance
+        if: steps.ver.outputs.skip != 'true'
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/*.tar.gz
+
+      - name: Stage provenance bundle
+        if: steps.ver.outputs.skip != 'true'
+        run: cp "${{ steps.attest.outputs.bundle-path }}" "dist/local-llm-pdf-ocr-${{ steps.ver.outputs.tag }}.sigstore.json"
 
       - name: Update README pin example
         if: steps.ver.outputs.skip != 'true'
@@ -95,7 +128,7 @@ jobs:
 
       - name: Create GitHub release with built artifacts
         if: steps.ver.outputs.skip != 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: ${{ steps.ver.outputs.tag }}
@@ -103,3 +136,4 @@ jobs:
           files: |
             dist/*.whl
             dist/*.tar.gz
+            dist/*.sigstore.json
