@@ -15,9 +15,9 @@
     "precision": 0.2,
     "hmean": 0.2745,
     "avg_iou": 0.6844,
-    "text_sim": 0.9601,
-    "avg_cer": 0.0618,
-    "bow_f1": 0.9251,
+    "text_sim": 0.9658,
+    "avg_cer": 0.0552,
+    "bow_f1": 0.9506,
     "char_recall": 0.6073,
     "char_precision": 0.9862,
     "checks_pass_rate": 1.0

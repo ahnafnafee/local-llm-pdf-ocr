@@ -286,11 +286,13 @@ def load_ground_truth(fixture_path: Path | str) -> tuple[list[GTBlock], tuple[in
 
 
 _WS = re.compile(r"\s+")
-_MD_PUNCT = re.compile(r"[*_`#\-]+")
+# All punctuation: references and models space and attach it differently
+# ("bound." vs "bound", "( x" vs "(x"); exact tokens are pinned by the checks.
+_MD_PUNCT = re.compile(r"[^\w\s]+|_+")
 
 
 def _normalize_text(s: str) -> str:
-    """Lowercase, strip markdown-ish punctuation, collapse whitespace."""
+    """Lowercase, strip punctuation, collapse whitespace."""
     s = s.lower()
     s = _MD_PUNCT.sub(" ", s)
     s = _WS.sub(" ", s)

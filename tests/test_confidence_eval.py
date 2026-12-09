@@ -127,7 +127,7 @@ async def test_evaluator_closes_owned_clients_after_success_and_failure(
         monkeypatch.setattr(evaluator, "PromptedGroundedOCR", lambda **kwargs: backend)
     else:
         monkeypatch.setattr(evaluator, "OCRProcessor", lambda **kwargs: SimpleNamespace(aclose=close))
-        monkeypatch.setattr(evaluator, "HybridAligner", lambda: object())
+        monkeypatch.setattr(evaluator, "HybridAligner", lambda **_: object())
         monkeypatch.setattr(evaluator, "PDFHandler", lambda: object())
         monkeypatch.setattr(evaluator, "OCRPipeline", lambda **kwargs: SimpleNamespace(run=work))
     runner = getattr(evaluator, f"run_{mode}")
