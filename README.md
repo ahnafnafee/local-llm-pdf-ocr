@@ -4,7 +4,7 @@
 
 <img src="./docs/promo.gif" alt="local-llm-pdf-ocr — searchable PDFs from scans, 100% local" width="820" />
 
-<h1>📄 Local LLM PDF OCR</h1>
+<h1><img src="src/pdf_ocr/static/logo.svg" alt="" width="40" height="40" align="absmiddle"> Local LLM PDF OCR</h1>
 
 **Turn scanned PDFs and images into fully searchable, selectable documents — with a local vision LLM.**<br/>
 Connect any OpenAI-compatible vision server. Run it locally to keep documents on your machine.
