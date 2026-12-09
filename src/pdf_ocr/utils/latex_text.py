@@ -45,11 +45,10 @@ def _script(match: re.Match, table) -> str:
 
 def _math_to_text(expr: str) -> str:
     expr = re.sub(r"\\textcircled\{\s*(\d+)\s*\}", lambda m: _CIRCLED.get(m.group(1), m.group(1)), expr)
-    # Text wrappers hold words, so their spaces survive the math-space join below.
     # Innermost wrappers first (\underline{\mathrm{PK}}); text wrappers hold words,
-    # so their spaces survive the math-space join below at any nesting.
+    # so their spaces, including those at their edges, survive the math-space join below.
     for _ in range(4):
-        expr = re.sub(r"\\text(?:rm|bf|it)?\s*\{([^{}]*)\}", lambda m: m.group(1).strip().replace(" ", _KEPT_SPACE), expr)
+        expr = re.sub(r"\\text(?:rm|bf|it)?\s*\{([^{}]*)\}", lambda m: m.group(1).replace(" ", _KEPT_SPACE), expr)
         expr = re.sub(rf"\\(?:{_MATH_WRAPPERS})\s*\{{([^{{}}]*)\}}", r"\1", expr)
     expr = re.sub(r"\\x(left|right)arrow\s*\{([^{}]*)\}",
                   lambda m: f" {'←' if m.group(1) == 'left' else '→'} {m.group(2)} ", expr)
@@ -61,7 +60,7 @@ def _math_to_text(expr: str) -> str:
     expr = re.sub(r"\s+", " ", expr).strip()
     # LaTeX ignores spaces in math: join spaced letters and brackets ("P K ( S )").
     expr = re.sub(r"(?<=[\w(])\s+(?=[\w()])|\s+(?=\))", "", expr)
-    return expr.replace(_KEPT_SPACE, " ")
+    return re.sub(" +", " ", expr.replace(_KEPT_SPACE, " ")).strip()
 
 
 def latex_to_text(text: str) -> str:

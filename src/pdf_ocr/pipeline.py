@@ -652,14 +652,22 @@ class OCRPipeline:
             # Tilted-quad crops are rectified without masks, so their re-read proves nothing.
             if getattr(box, "quad", None) is not None and abs(getattr(box, "angle", 0.0)) >= ANGLE_FLATTEN_DEG:
                 return idx, kept, False
+            # Bleed can only come from a neighbor inside the padded crop; one
+            # outside it neither bled nor changes the masked re-read.
+            pad = getattr(getattr(getattr(self, "ocr_processor", None), "profile", None), "crop_padding", 0.005)
+            nb = out[other][0]
+            if (nb[0] >= box[2] + pad or nb[2] <= box[0] - pad
+                    or nb[1] >= box[3] + pad or nb[3] <= box[1] - pad):
+                return idx, kept, False
             async with semaphore:
-                reread = await self._ocr_region(image_b64, box, [out[other][0]])
+                reread = await self._ocr_region(image_b64, box, [nb])
             norm = [n for _, n in _bleed_words(reread)[1]]
             kept_norm = [n for _, n in _bleed_words(kept)[1]]
-            still = norm[-len(shared):] == shared if at_end else norm[:len(shared)] == shared
-            # An empty or unrelated re-read is no evidence of bleed.
+            # Any shared word the kept text does not explain, or an empty or
+            # unrelated re-read, leaves ownership ambiguous.
+            residue = any(w in norm for w in shared if w not in kept_norm)
             agrees = bool(norm) and 2 * sum(w in norm for w in kept_norm) >= len(kept_norm)
-            return idx, kept, agrees and not still
+            return idx, kept, agrees and not residue
 
         trimmed = 0
         for idx, kept, confirmed in await asyncio.gather(*(confirm(*c) for c in candidates.values())):

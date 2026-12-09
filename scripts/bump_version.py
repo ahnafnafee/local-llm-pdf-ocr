@@ -9,7 +9,6 @@ import argparse
 from pathlib import Path
 import re
 import subprocess
-import tomllib
 
 PACKAGE_PATHS = ("src", "pyproject.toml", "uv.lock", "scripts/install.sh", "scripts/install.ps1")
 VERSION_LINE = r'^version = "[0-9]+\.[0-9]+\.[0-9]+"$'
@@ -41,6 +40,7 @@ def bump(version, level):
 
 
 def next_version():
+    import tomllib  # Python 3.11+; the release job runs 3.12, tests import this module on 3.10
     current = tomllib.loads(git("show", "HEAD:pyproject.toml"))["project"]["version"]
     base = git("log", "--first-parent", "-1", "--format=%H", "-G", VERSION_LINE, "--", "pyproject.toml")
     if not base:
