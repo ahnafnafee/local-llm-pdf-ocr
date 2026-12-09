@@ -20,12 +20,13 @@
     "temperature": 0.1, "crop_canvas_size": 1024
   },
   "oxr": {
-    "_source": "github.com/SoMarkAI/OXR oxr/model/prompts.py and client.py: layout-model crops, image first, greedy decoding, 150 dpi pages.",
+    "_source": "github.com/SoMarkAI/OXR oxr/model/prompts.py and client.py: layout-model crops, image first, greedy decoding.",
+    "_image_dim": "OXR's native 150 dpi (1664 px) pages change Surya's boxes on handwriting; the shared 1024 px default scores better here.",
     "match": "(?:^|/)oxr(?:-|$)",
     "image_first": true,
     "page_prompt": "Recognize the whole page content of the image.",
     "crop_prompt": "Recognize the content of the image.",
-    "sampling": {"top_p": 1.0}, "max_image_dim": 1664
+    "sampling": {"top_p": 1.0}
   },
   "qwen3.5": {
     "match": "qwen3[._]5",
