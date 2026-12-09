@@ -36,3 +36,16 @@ def test_html_tables_become_rows_of_text_and_document_brackets_stay():
     raw = '<table border="1"><tr><th>SU</th><th>static<br>dynamic</th></tr><tr><td>yes</td><td>a &amp; b</td></tr></table>'
     assert html_to_text(raw) == "SU static dynamic\nyes a & b"
     assert html_to_text("<new schema> and a < b > c") == "<new schema> and a < b > c"
+
+
+def test_text_wrappers_keep_their_spaces():
+    assert latex_to_text(r"$\text{New York}$") == "New York"
+    assert latex_to_text(r"$\underline{P K} ( S )$") == "PK(S)"
+
+
+def test_unmatched_math_openers_parse_in_linear_time():
+    import time
+    text = r"\(" * 20000
+    start = time.perf_counter()
+    assert latex_to_text(text) == text
+    assert time.perf_counter() - start < 2

@@ -134,7 +134,7 @@ async def run_hybrid(pdf: Path, api_base: str, model: str, max_dim: int,
             aligner=HybridAligner(
                 cache_dir=os.environ.get("SURYA_DETECTION_CACHE"),
                 detect_url=os.environ.get("SURYA_DETECT_URL"),
-                api_key=os.environ.get("SURYA_API_KEY") or os.environ.get("LLM_API_KEY"),
+                api_key=os.environ.get("SURYA_API_KEY"),
             ), ocr_processor=processor,
             pdf_handler=PDFHandler(), output_writer=capture_writer,
         )

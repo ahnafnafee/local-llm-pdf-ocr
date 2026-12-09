@@ -864,6 +864,14 @@ def _trim_neighbor_bleed(page_boxes: list[tuple[list[float], str]]) -> int:
         normed = ((k, re.sub(r"\W+", "", t.lower())) for k, t in enumerate(tokens))
         return tokens, [(k, n) for k, n in normed if n]
 
+    def borrowed(box, full: str, kept: str, other_box, other: str) -> bool:
+        # Shared words alone do not show bleed ("Total amount" above "Total amount
+        # due"): the trimmed read must match the neighbor's glyph density per box
+        # width better than the full read does.
+        density = len(other) / (other_box[2] - other_box[0])
+        width = box[2] - box[0]
+        return abs(len(kept) / width - density) < abs(len(full) / width - density)
+
     trimmed = 0
     for i, (a_box, _a) in enumerate(page_boxes):
         for j, (b_box, _b) in enumerate(page_boxes):
@@ -879,14 +887,17 @@ def _trim_neighbor_bleed(page_boxes: list[tuple[list[float], str]]) -> int:
             a_tokens, a_words = words(page_boxes[i][1])
             b_tokens, b_words = words(page_boxes[j][1])
             a_norm, b_norm = [n for _, n in a_words], [n for _, n in b_words]
+            a_text, b_text = page_boxes[i][1], page_boxes[j][1]
             if len(b_norm) >= 2 and len(a_norm) > len(b_norm) and a_norm[-len(b_norm):] == b_norm:
-                cut = a_words[-len(b_norm)][0]
-                page_boxes[i] = (a_box, " ".join(a_tokens[:cut]))
-                trimmed += 1
+                kept = " ".join(a_tokens[:a_words[-len(b_norm)][0]])
+                if borrowed(a_box, a_text, kept, b_box, b_text):
+                    page_boxes[i] = (a_box, kept)
+                    trimmed += 1
             elif len(a_norm) >= 2 and len(b_norm) > len(a_norm) and b_norm[:len(a_norm)] == a_norm:
-                cut = b_words[len(a_norm) - 1][0] + 1
-                page_boxes[j] = (b_box, " ".join(b_tokens[cut:]))
-                trimmed += 1
+                kept = " ".join(b_tokens[b_words[len(a_norm) - 1][0] + 1:])
+                if borrowed(b_box, b_text, kept, a_box, a_text):
+                    page_boxes[j] = (b_box, kept)
+                    trimmed += 1
     return trimmed
 
 

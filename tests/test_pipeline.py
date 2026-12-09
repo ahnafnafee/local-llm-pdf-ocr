@@ -1087,3 +1087,11 @@ def test_neighbor_bleed_is_trimmed_from_the_borrowing_read():
     assert boxes[2][1] == "comparatively, p. 2 - the input data"
     assert boxes[3][1] == "the input data needs formatting"  # partial overlap of words: kept
     assert boxes[4][1] == "upper bound"
+
+
+def test_repeated_prefix_on_the_next_line_is_kept_when_it_fits_its_box():
+    from pdf_ocr.pipeline import _trim_neighbor_bleed
+
+    boxes = [([0.1, 0.10, 0.8, 0.13], "Total amount"), ([0.1, 0.14, 0.8, 0.17], "Total amount due")]
+    assert _trim_neighbor_bleed(boxes) == 0
+    assert [t for _, t in boxes] == ["Total amount", "Total amount due"]

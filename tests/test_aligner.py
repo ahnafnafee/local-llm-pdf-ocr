@@ -457,7 +457,18 @@ def test_remote_detection_matches_the_local_box_shape(monkeypatch):
     import io
     from PIL import Image
     buf = io.BytesIO(); Image.new("RGB", (100, 200), "white").save(buf, "PNG")
-    [[box]] = HybridAligner(detect_url="http://svc/detect", api_key="k").get_detected_boxes_batch([buf.getvalue()])
-    assert sent["url"] == "http://svc/detect" and sent["auth"] == "Bearer k" and len(sent["items"]) == 1
+    [[box]] = HybridAligner(detect_url="https://svc/detect", api_key="k").get_detected_boxes_batch([buf.getvalue()])
+    assert sent["url"] == "https://svc/detect" and sent["auth"] == "Bearer k" and len(sent["items"]) == 1
     assert list(box) == [0.1, 0.1, 0.5, 0.2]
     assert box.confidence == 0.8 and box.angle == 0.0
+
+
+def test_detector_key_is_never_sent_over_plain_http():
+    import pytest
+    from pdf_ocr.core.aligner import HybridAligner
+
+    with pytest.raises(ValueError, match="https"):
+        HybridAligner(detect_url="http://detector.example/detect", api_key="k")
+    HybridAligner(detect_url="http://detector.example/detect")  # no key: allowed
+    HybridAligner(detect_url="http://127.0.0.1:8000/detect", api_key="k")
+    HybridAligner(detect_url="http://box.tailnet.ts.net:4001/detect", api_key="k")

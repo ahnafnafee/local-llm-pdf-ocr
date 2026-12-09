@@ -14,6 +14,7 @@ import json
 import logging
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import requests
 
@@ -72,6 +73,12 @@ class HybridAligner:
         # A remote Surya service (POST {"items": [base64 image]}) replaces the local model.
         self.detect_url = detect_url
         self.api_key = api_key
+        if api_key and detect_url:
+            url = urlsplit(detect_url)
+            # Plain HTTP would expose the key; loopback and Tailscale (WireGuard) hosts are exempt.
+            local = url.hostname in ("localhost", "127.0.0.1", "::1") or (url.hostname or "").endswith(".ts.net")
+            if url.scheme != "https" and not local:
+                raise ValueError("Sending a Surya API key requires an https:// detect URL")
 
     @property
     def detection_predictor(self):
