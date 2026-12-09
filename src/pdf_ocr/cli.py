@@ -46,6 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
+  %(prog)s serve                          # Open the web dashboard (--port, --host, --no-open)
   %(prog)s input.pdf output_ocr.pdf
   %(prog)s scan.png                       # Image input - auto-generates scan_ocr.pdf
   %(prog)s pages.tiff                     # Multi-frame TIFF - one output page per frame
@@ -367,8 +368,26 @@ async def _run_pipeline(args, console, pipeline, output_path) -> None:
     )
 
 
-def main() -> None:
-    args = build_parser().parse_args()
+def _serve(argv: list[str]) -> None:
+    try:
+        from pdf_ocr.server import main as serve
+    except ModuleNotFoundError as exc:
+        if exc.name and exc.name.split(".")[0] in {"fastapi", "uvicorn", "starlette", "multipart", "python_multipart"}:
+            Console(stderr=True).print(
+                "The dashboard needs the web extra. Reinstall with the one-line installer, "
+                "or run: uv tool install 'local-llm-pdf-ocr[web]'", markup=False)
+            sys.exit(1)
+        raise
+    serve(argv, prog="local-llm-pdf-ocr serve", open_browser=True)
+
+
+def main(argv: list[str] | None = None) -> None:
+    argv = sys.argv[1:] if argv is None else argv
+    # `serve` opens the dashboard; a file that happens to be named "serve" is still OCR input.
+    if argv[:1] == ["serve"] and not Path("serve").exists():
+        _serve(argv[1:])
+        return
+    args = build_parser().parse_args(argv)
     configure_logging(args.verbose, args.quiet)
     console = Console(quiet=args.quiet)
     try:

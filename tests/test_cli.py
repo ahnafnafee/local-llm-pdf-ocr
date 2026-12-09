@@ -288,3 +288,56 @@ class TestMaxImageDimFlag:
         assert build_parser().parse_args(["input.pdf", "--max-image-dim", "640"]).max_image_dim == 640
         with pytest.raises(SystemExit):
             build_parser().parse_args(["input.pdf", "--max-image-dim", "0"])
+
+
+def test_serve_starts_the_dashboard_and_opens_a_browser(monkeypatch, tmp_path):
+    import uvicorn
+    import pdf_ocr.server as server_mod
+    from pdf_ocr import cli
+
+    monkeypatch.chdir(tmp_path)
+    runs, opened = [], []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: runs.append(kw))
+    monkeypatch.setattr(server_mod, "_open_browser_when_ready", lambda url, host, port: opened.append((url, host, port)))
+
+    cli.main(["serve", "--port", "8123"])
+    assert runs[-1]["port"] == 8123 and runs[-1]["host"] == "127.0.0.1"
+    assert opened == [("http://localhost:8123", "127.0.0.1", 8123)]
+
+    cli.main(["serve", "--no-open", "--host", "0.0.0.0"])
+    assert runs[-1]["host"] == "0.0.0.0" and len(opened) == 1
+
+    server_mod.main([])  # the local-llm-pdf-ocr-server script keeps not opening a browser
+    assert len(opened) == 1
+
+
+def test_a_file_named_serve_is_still_ocr_input(monkeypatch, tmp_path):
+    import pytest
+    from pdf_ocr import cli
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "serve").write_bytes(b"")
+    monkeypatch.setattr(cli, "_serve", lambda argv: pytest.fail("dispatched to the dashboard"))
+    with pytest.raises(SystemExit):
+        cli.main(["serve", "--no-such-option"])
+
+
+def test_serve_without_the_web_extra_explains_the_fix(monkeypatch, capsys):
+    import builtins
+    import sys
+    import pytest
+    from pdf_ocr import cli
+
+    real_import = builtins.__import__
+
+    def no_fastapi(name, *args, **kwargs):
+        if name == "pdf_ocr.server":
+            raise ModuleNotFoundError("No module named 'fastapi'", name="fastapi")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.delitem(sys.modules, "pdf_ocr.server", raising=False)
+    monkeypatch.setattr(builtins, "__import__", no_fastapi)
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["serve"])
+    assert exit_info.value.code == 1
+    assert "local-llm-pdf-ocr[web]" in capsys.readouterr().err

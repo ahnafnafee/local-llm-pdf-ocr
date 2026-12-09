@@ -547,22 +547,53 @@ def _cleanup(*paths):
             pass
 
 
-def main() -> None:
-    """Entry point for the `local-llm-pdf-ocr-server` console script."""
+def _open_browser_when_ready(url: str, host: str, port: int, timeout_s: float = 60.0) -> None:
+    """Open the dashboard once the server accepts connections, without blocking startup."""
+    import socket
+    import threading
+    import time
+    import webbrowser
+
+    def wait_then_open():
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            try:
+                with socket.create_connection((host, port), timeout=1):
+                    webbrowser.open(url)
+                    return
+            except OSError:
+                time.sleep(0.3)
+
+    threading.Thread(target=wait_then_open, daemon=True).start()
+
+
+def main(argv: list[str] | None = None, prog: str | None = None, open_browser: bool = False) -> None:
+    """Start the web dashboard: `local-llm-pdf-ocr serve`, or the `local-llm-pdf-ocr-server` script."""
     import argparse
 
     import uvicorn
 
     parser = argparse.ArgumentParser(
-        description="Local LLM PDF OCR web server (FastAPI + WebSocket progress).",
+        prog=prog,
+        description="Start the Local LLM PDF OCR web dashboard.",
     )
     parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000)")
+    parser.add_argument("--open", action=argparse.BooleanOptionalAction, default=open_browser,
+                        help="Open the dashboard in a browser once it is ready")
     parser.add_argument("--reload", action="store_true", help="Enable auto-reload (development)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.host not in _LOOPBACK_HOSTS | {"0.0.0.0", "::"}:
         # A specific bind address is this machine's own name for server management.
         os.environ["OCR_ALLOWED_HOSTS"] = ",".join(filter(None, [os.getenv("OCR_ALLOWED_HOSTS", ""), args.host]))
+
+    # A wildcard bind is reached through loopback on this machine.
+    local_host = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
+    url_host = f"[{local_host}]" if ":" in local_host else local_host
+    url = f"http://{'localhost' if local_host == '127.0.0.1' else url_host}:{args.port}"
+    print(f"Dashboard: {url}  (Ctrl+C to stop)", flush=True)
+    if args.open:
+        _open_browser_when_ready(url, local_host, args.port)
 
     uvicorn.run(
         "pdf_ocr.server:app",
@@ -570,7 +601,6 @@ def main() -> None:
         port=args.port,
         reload=args.reload,
     )
-
 
 if __name__ == "__main__":
     main()
