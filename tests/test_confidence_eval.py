@@ -232,6 +232,7 @@ def test_history_records_model_and_widens_an_old_header(evaluator):
 
 @pytest.mark.parametrize("served,compatible", [
     ("olmocr-2-7b", True), ("AllenAI/OLMOCR-2-7B", True), ("olmocr-2-7b-fp8", False),
+    ("other-lab/olmocr-2-7b", False),
 ])
 def test_baseline_model_ignores_only_the_publisher_prefix(evaluator, served, compatible):
     evaluator.write_baseline("handwritten.pdf", "hybrid", {"bow_f1": 0.9},

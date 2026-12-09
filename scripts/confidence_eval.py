@@ -254,8 +254,11 @@ def compare_to_baseline(document: str, path_label: str, metrics: dict, *,
     def same(key):
         mine, theirs = (context or {}).get(key), baseline["context"].get(key)
         if key == "model" and mine and theirs:
-            # Servers publish one checkpoint as "org/name" or "name".
-            return mine.rsplit("/", 1)[-1].lower() == theirs.rsplit("/", 1)[-1].lower()
+            mine, theirs = mine.lower(), theirs.lower()
+            # Servers publish one checkpoint as "org/name" or "name"; two
+            # different publishers' names stay distinct.
+            if ("/" in mine) != ("/" in theirs):
+                return mine.rsplit("/", 1)[-1] == theirs.rsplit("/", 1)[-1]
         return mine == theirs
     changed = sorted(k for k in set(context or {}) | set(baseline["context"]) if not same(k))
     if changed:
