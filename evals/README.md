@@ -2,6 +2,8 @@
 
 Run `uv run scripts/confidence_eval.py --path hybrid --api-base http://localhost:1234/v1`
 against a running vision server. Use `--path grounded` to exercise grounded OCR.
+Page images default to each model profile's size, as the pipeline uses them;
+`--max-image-dim` overrides it. Every `history.csv` row records the model and image size.
 These are actual model calls. Unit tests use injected transports and do not establish
 recognition quality. The image evaluator is `scripts/confidence_image.py`.
 

@@ -15,6 +15,7 @@ import fitz
 from pdf_ocr import HybridAligner, OCRPipeline, OCRProcessor, PDFHandler, PromptedGroundedOCR
 from pdf_ocr.evaluation import load_doc_checks, run_doc_checks
 from pdf_ocr.output import resolve_output_writer
+from pdf_ocr.core.profiles import resolve_profile
 from pdf_ocr.inference import DEFAULT_MODEL, DEFAULT_GROUNDED_MODEL
 
 pytestmark = pytest.mark.live_llm
@@ -34,7 +35,7 @@ async def test_live_recognition_is_stable(mode, document, seed, tmp_path):
     model = os.environ.get("OCR_LIVE_MODEL") or (
         DEFAULT_MODEL if mode == "hybrid" else DEFAULT_GROUNDED_MODEL
     )
-    max_dim = int(os.environ.get("OCR_LIVE_MAX_IMAGE_DIM", "2048"))
+    max_dim = int(os.environ.get("OCR_LIVE_MAX_IMAGE_DIM") or resolve_profile(model).max_image_dim)
     component = (OCRProcessor if mode == "hybrid" else PromptedGroundedOCR)(
         api_base=endpoint, model=model, api_key=os.environ.get("OCR_LIVE_API_KEY"),
         **({"max_image_dim": max_dim} if mode == "grounded" else {}),
@@ -86,7 +87,7 @@ async def test_live_complex_regions_remain_searchable_at_source_positions(mode, 
         pytest.skip('Set OCR_LIVE_API_BASE and OCR_LIVE_MODE to opt into real inference')
     model = os.environ.get('OCR_LIVE_MODEL') or (
         DEFAULT_MODEL if mode == 'hybrid' else DEFAULT_GROUNDED_MODEL)
-    max_dim = int(os.environ.get('OCR_LIVE_MAX_IMAGE_DIM', '2048'))
+    max_dim = int(os.environ.get('OCR_LIVE_MAX_IMAGE_DIM') or resolve_profile(model).max_image_dim)
     component = (OCRProcessor if mode == 'hybrid' else PromptedGroundedOCR)(
         api_base=endpoint, model=model, api_key=os.environ.get('OCR_LIVE_API_KEY'),
         **({'max_image_dim': max_dim} if mode == 'grounded' else {}))

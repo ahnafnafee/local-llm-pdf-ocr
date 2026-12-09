@@ -26,6 +26,8 @@ import sys
 from pathlib import Path
 
 os.environ.setdefault("TQDM_DISABLE", "1")
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")  # Windows console safety
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -47,6 +49,7 @@ from pdf_ocr.evaluation import (  # noqa: E402
     load_ground_truth,
     run_doc_checks,
 )
+from pdf_ocr.core.profiles import resolve_profile  # noqa: E402
 from pdf_ocr.inference import DEFAULT_MODEL, DEFAULT_GROUNDED_MODEL  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -248,9 +251,14 @@ def compare_to_baseline(document: str, path_label: str, metrics: dict, *,
     if "context" not in baseline or "metrics" not in baseline:
         return [f"{document}/{path_label}: baseline lacks reference/scoring provenance; "
                 "replay a saved control against the current references before comparing scores"]
-    if context != baseline["context"]:
-        changed = sorted(k for k in set(context or {}) | set(baseline["context"])
-                         if (context or {}).get(k) != baseline["context"].get(k))
+    def same(key):
+        mine, theirs = (context or {}).get(key), baseline["context"].get(key)
+        if key == "model" and mine and theirs:
+            # Servers publish one checkpoint as "org/name" or "name".
+            return mine.rsplit("/", 1)[-1].lower() == theirs.rsplit("/", 1)[-1].lower()
+        return mine == theirs
+    changed = sorted(k for k in set(context or {}) | set(baseline["context"]) if not same(k))
+    if changed:
         return [f"{document}/{path_label}: incompatible baseline context ({', '.join(changed)})"]
     regressions = []
     for key, base_val in baseline["metrics"].items():
@@ -282,16 +290,30 @@ def write_baseline(document: str, path_label: str, metrics: dict, *,
     return bp
 
 
+_HISTORY_KEYS = ("timestamp", "document", "path", "model", "max_image_dim")
+
+
 def append_history(rows: list[dict]) -> None:
+    """Append rows; widen the header (keeping old rows) when new columns appear."""
     HISTORY_CSV.parent.mkdir(parents=True, exist_ok=True)
-    fieldnames = ["timestamp", "document", "path"] + sorted(
-        {k for r in rows for k in r if k not in ("timestamp", "document", "path")}
+    fieldnames = list(_HISTORY_KEYS) + sorted(
+        {k for r in rows for k in r if k not in _HISTORY_KEYS}
     )
-    new_file = not HISTORY_CSV.exists()
-    with open(HISTORY_CSV, "a", newline="", encoding="utf-8") as f:
+    old_rows: list[dict] = []
+    if HISTORY_CSV.exists():
+        with open(HISTORY_CSV, newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            old_fields = reader.fieldnames or []
+            if set(fieldnames) <= set(old_fields):
+                fieldnames, old_rows = old_fields, None
+            else:
+                old_rows = list(reader)
+                fieldnames = old_fields + [k for k in fieldnames if k not in old_fields]
+    with open(HISTORY_CSV, "a" if old_rows is None else "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
-        if new_file:
+        if old_rows is not None:
             writer.writeheader()
+            writer.writerows(old_rows)
         writer.writerows(rows)
 
 
@@ -306,7 +328,8 @@ async def main() -> int:
                         help="API base URL; defaults to LLM_API_BASE or http://localhost:1234/v1")
     parser.add_argument("--grounded-model", default=DEFAULT_GROUNDED_MODEL)
     parser.add_argument("--hybrid-model", default=DEFAULT_MODEL)
-    parser.add_argument("--max-image-dim", type=int, default=2048)
+    parser.add_argument("--max-image-dim", type=int, default=None,
+                        help="Page-image cap; default: each model profile's size, as the pipeline uses.")
     parser.add_argument("--baseline-dir", type=Path,
                         help="Separate baseline directory for a different model/configuration. "
                              "Missing baselines run content checks without a regression comparison.")
@@ -351,13 +374,15 @@ async def main() -> int:
             failures.extend(f"{report.document}/{mode}: content check failed: {reason}"
                             for reason in checks[2])
 
+    dims = {mode: args.max_image_dim or resolve_profile(getattr(args, f"{mode}_model")).max_image_dim
+            for mode in ("hybrid", "grounded")}
     for pdf_name, fixture_name in JOBS:
         pdf = EXAMPLES / pdf_name
         fixture = FIXTURES / fixture_name
         for mode in ("hybrid", "grounded"):
             contexts[(pdf_name, mode)] = evaluation_context(
                 pdf, fixture, CHECKS_DIR / f"{Path(pdf_name).stem}.jsonl",
-                model=getattr(args, f"{mode}_model"), max_dim=args.max_image_dim,
+                model=getattr(args, f"{mode}_model"), max_dim=dims[mode],
                 iou_threshold=args.iou_threshold, matching=args.matching,
             )
         gt, (fw, fh) = load_ground_truth(fixture)
@@ -367,7 +392,7 @@ async def main() -> int:
             console.print("   [cyan]grounded[/]...")
             try:
                 out = await run_grounded(pdf, args.api_base, args.grounded_model,
-                                         args.max_image_dim, args.concurrency)
+                                         dims["grounded"], args.concurrency)
                 if not out:
                     failures.append(f"{pdf_name}/grounded: OCR returned no text blocks")
                 report = compute_report(pdf_name, gt, out, iou_threshold=args.iou_threshold,
@@ -383,7 +408,7 @@ async def main() -> int:
             console.print("   [cyan]hybrid[/]...")
             try:
                 out = await run_hybrid(pdf, args.api_base, args.hybrid_model,
-                                       args.max_image_dim, args.concurrency)
+                                       dims["hybrid"], args.concurrency)
                 if not out:
                     failures.append(f"{pdf_name}/hybrid: OCR returned no text blocks")
                 report = compute_report(pdf_name, gt, out, iou_threshold=args.iou_threshold,
@@ -395,18 +420,16 @@ async def main() -> int:
                 failures.append(f"{pdf_name}/hybrid: {type(e).__name__}: {e}")
                 console.print(f"   [red]hybrid failed: {type(e).__name__}: {e}[/]")
 
-    console.print()
-    render_report(console, reports)
-
     # Baseline ratchet + run history.
     timestamp = datetime.datetime.now().isoformat(timespec="seconds")
     history_rows = []
     all_regressions: list[str] = []
     for path_label, report, checks in reports:
         metrics = _metrics_row(report, checks)
+        context = contexts[(report.document, path_label)]
         history_rows.append(
-            {"timestamp": timestamp, "document": report.document,
-             "path": path_label, **metrics}
+            {"timestamp": timestamp, "document": report.document, "path": path_label,
+             "model": context["model"], "max_image_dim": context["max_image_dim"], **metrics}
         )
         if args.update_baselines and not failures:
             bp = write_baseline(report.document, path_label, metrics,
@@ -423,6 +446,9 @@ async def main() -> int:
             )
     if history_rows:
         append_history(history_rows)
+    # Rendered after history so a display failure cannot discard the run.
+    console.print()
+    render_report(console, reports)
 
     if failures:
         console.print("\n[red bold]OCR FAILURES:[/]")
