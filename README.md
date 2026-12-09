@@ -185,7 +185,21 @@ The preflight check verifies that the endpoint advertises the model; it does not
 
 ### Installation
 
-Managed with [`uv`](https://github.com/astral-sh/uv) for lightning-fast dependency management.
+**One-line install** (CLI and web server as a [`uv`](https://github.com/astral-sh/uv) tool; installs uv too when it is missing):
+
+```bash
+# macOS / Linux
+curl -fsSL https://github.com/ahnafnafee/local-llm-pdf-ocr/releases/latest/download/install.sh | sh
+```
+
+```powershell
+# Windows PowerShell
+irm https://github.com/ahnafnafee/local-llm-pdf-ocr/releases/latest/download/install.ps1 | iex
+```
+
+Pass a release number to pin one: `sh -s 0.4.0` on macOS or Linux, or `& ([scriptblock]::Create((irm <url>))) 0.4.0` in PowerShell. Then run `local-llm-pdf-ocr --help` or `local-llm-pdf-ocr-server` in a new terminal.
+
+**From source**, managed with [`uv`](https://github.com/astral-sh/uv) for lightning-fast dependency management:
 
 1. **Install `uv`** (if not installed):
 

@@ -1,97 +1,177 @@
 name: Release
 
-# Auto-release driven by `version` in pyproject.toml.
+# Every push to main that changes the package releases it.
 #
-# Flow:
-#   1. PR author bumps `version = "..."` in pyproject.toml as part of their PR.
-#   2. PR is reviewed + merged to main.
-#   3. This workflow fires (push to main with pyproject.toml in the diff).
-#   4. If the version doesn't already have a matching tag, the job:
-#       a. runs the fast test tier and builds the wheel + sdist, so a failing
-#          suite or a broken build never produces a tag,
-#       b. signs build provenance for the wheel + sdist (Sigstore attestation),
-#       c. updates the @vX.Y.Z pin example in README.md,
-#       d. pushes that README commit to main,
-#       e. tags v<version>,
-#       f. creates a GitHub release with auto-generated notes, the wheel, the
-#          sdist, and the provenance bundle attached so users can
-#          `uv tool install --overrides <file> <release-asset-url>` (the file
-#          lists pyproject's [tool.uv] override-dependencies; install.yml
-#          exercises this path) and verify it with
-#          `gh attestation verify <file> --repo ahnafnafee/local-llm-pdf-ocr`.
+#   1. version: scripts/bump_version.py reads the Conventional Commits since
+#      the last version commit. feat bumps the minor version, a breaking change
+#      (`!` or a BREAKING CHANGE footer) the major version (the minor one while
+#      0.x), anything else the patch version. Pushes that touch no package path
+#      release nothing. The job commits the bump to pyproject.toml and uv.lock
+#      on main and tags that commit v<version>.
+#   2. verify: on Linux, macOS and Windows, runs the fast test tier from the
+#      tag, then installs the built wheel as a uv tool the way the one-line
+#      installers do and runs both entry points.
+#   3. release: signs build provenance (Sigstore attestation) and publishes a
+#      GitHub release with the wheel, sdist, provenance bundle, overrides.txt
+#      (pyproject's [tool.uv] override-dependencies, which a wheel install does
+#      not read), sha256sums.txt and the installers.
 #
-# `workflow_dispatch` is kept as a manual override for retries / edge cases
-# (e.g., re-running after a transient network failure during release upload).
+# Tags pushed with GITHUB_TOKEN start no workflow, so one workflow runs all
+# three jobs. `workflow_dispatch` retries a run: with no new package changes it
+# releases the current version when its tag has no release yet.
 
 on:
   push:
     branches: [main]
-    paths:
-      - pyproject.toml
   workflow_dispatch:
 
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 
-# Two pushes that touch pyproject.toml must never race to create the same tag.
+# Two pushes to main must never race to bump the same version.
 concurrency:
   group: release
   cancel-in-progress: false
 
 jobs:
-  release:
+  version:
     if: github.repository == 'ahnafnafee/local-llm-pdf-ocr'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.bump.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: main
           fetch-depth: 0
-          # Use the default GITHUB_TOKEN; if main is branch-protected,
-          # configure a "bypass" rule for github-actions[bot] OR swap to a
-          # PAT/app token here. See the "Branch protection" note in the README.
+          # Uses the default GITHUB_TOKEN; if main is branch-protected,
+          # configure a bypass rule for github-actions[bot] or swap to a
+          # PAT/app token here.
 
-      - name: Read version + check tag uniqueness
-        id: ver
+      - name: Bump the version and tag it
+        id: bump
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          VER=$(grep -E '^version = ' pyproject.toml | head -1 | sed -E 's/^version = "([^"]+)".*/\1/')
-          if [[ -z "$VER" ]]; then
-            echo "::error::Could not read version from pyproject.toml"
-            exit 1
-          fi
-          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+([a-z0-9.-]*)?$ ]]; then
-            echo "::error::Version '$VER' is not PEP 440 (e.g. 0.2.0 or 1.0.0a1)"
-            exit 1
-          fi
-          if git rev-parse "v$VER" >/dev/null 2>&1; then
-            echo "Tag v$VER already exists - no new release needed."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Releasing v$VER..."
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
-          echo "version=$VER" >> "$GITHUB_OUTPUT"
-          echo "tag=v$VER" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 
-      - name: Set up uv
-        if: steps.ver.outputs.skip != 'true'
-        # No uv cache: release tooling must not restore cross-run cache state.
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+          tag_release() {
+            local tag="v$1"
+            if ! git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null 2>&1; then
+              git tag -a "$tag" -m "local-llm-pdf-ocr $tag"
+              git push origin "refs/tags/$tag"
+            elif gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "Release $tag already exists."
+              return 0
+            fi
+            echo "version=$1" >> "$GITHUB_OUTPUT"
+          }
+
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            base=$(git rev-parse FETCH_HEAD)
+            git switch --detach "$base"
+            version=$(python3 scripts/bump_version.py --apply)
+            if [[ -z "$version" ]]; then
+              echo "No unreleased package changes."
+              if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+                tag_release "$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+              fi
+              exit 0
+            fi
+
+            git add pyproject.toml uv.lock
+            git commit -m "chore(release): bump version to v$version"
+            if git push origin HEAD:refs/heads/main; then
+              tag_release "$version"
+              exit 0
+            fi
+
+            # Another push may have arrived while the version was calculated.
+            # Recalculate from that tip. Fail immediately on other push errors.
+            remote=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+            if [[ "$remote" == "$base" ]]; then
+              exit 1
+            fi
+            sleep "$attempt"
+          done
+          echo "main kept moving while the version was being updated." >&2
+          exit 1
+
+  verify:
+    name: verify (${{ matrix.os }})
+    needs: version
+    if: needs.version.outputs.version != ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v${{ needs.version.outputs.version }}
+          persist-credentials: false
+
+      # No uv cache: release tooling must not restore cross-run cache state.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Run the fast test tier
-        if: steps.ver.outputs.skip != 'true'
+        shell: bash
         run: |
-          uv sync --extra web
+          uv sync --locked --extra web
           uv run pytest -m "not slow"
 
-      - name: Build wheel + sdist
-        if: steps.ver.outputs.skip != 'true'
-        run: uv build
+      - name: Build and install the wheel as a uv tool
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          uv build
+          uv run --no-project python -c "import tomllib; print('\n'.join(tomllib.load(open('pyproject.toml', 'rb'))['tool']['uv']['override-dependencies']))" > dist/overrides.txt
+          wheel="dist/local_llm_pdf_ocr-$VERSION-py3-none-any.whl"
+          test -f "$wheel"
+          uv tool install --overrides dist/overrides.txt "local-llm-pdf-ocr[web] @ $(uv run --no-project python -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve().as_uri())' "$wheel")"
+          local-llm-pdf-ocr --help > /dev/null
+          local-llm-pdf-ocr-server --help > /dev/null
+
+      - name: Upload the distribution
+        if: matrix.os == 'ubuntu-24.04'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    needs: [version, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v${{ needs.version.outputs.version }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
 
       - name: Sign build provenance
-        if: steps.ver.outputs.skip != 'true'
         id: attest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -99,41 +179,37 @@ jobs:
             dist/*.whl
             dist/*.tar.gz
 
-      - name: Stage provenance bundle
-        if: steps.ver.outputs.skip != 'true'
-        run: cp "${{ steps.attest.outputs.bundle-path }}" "dist/local-llm-pdf-ocr-${{ steps.ver.outputs.tag }}.sigstore.json"
-
-      - name: Update README pin example
-        if: steps.ver.outputs.skip != 'true'
+      - name: Stage release assets
         run: |
-          sed -i -E "s|(local-llm-pdf-ocr\\.git)@v[0-9]+\\.[0-9]+\\.[0-9]+([a-z0-9.-]*)?|\\1@${{ steps.ver.outputs.tag }}|g" README.md
-          grep -nE 'local-llm-pdf-ocr\.git@v' README.md || true
+          cp "${{ steps.attest.outputs.bundle-path }}" "dist/local-llm-pdf-ocr-v$VERSION.sigstore.json"
+          cp scripts/install.sh scripts/install.ps1 dist/
+          (cd dist && sha256sum -- * > ../sha256sums.txt)
+          mv sha256sums.txt dist/
 
-      - name: Commit README (if changed), tag, push
-        if: steps.ver.outputs.skip != 'true'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          # README pin only needs a commit if it actually changed (i.e., the
-          # last release wasn't already pinned to this version somehow).
-          if ! git diff --quiet README.md; then
-            git add README.md
-            git commit -m "docs: pin install example to ${{ steps.ver.outputs.tag }}"
-            git push origin main
-          fi
-
-          git tag -a "${{ steps.ver.outputs.tag }}" -m "Release ${{ steps.ver.outputs.tag }}"
-          git push origin "${{ steps.ver.outputs.tag }}"
-
-      - name: Create GitHub release with built artifacts
-        if: steps.ver.outputs.skip != 'true'
+      - name: Create GitHub release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
-          tag_name: ${{ steps.ver.outputs.tag }}
-          name: ${{ steps.ver.outputs.tag }}
+          tag_name: v${{ env.VERSION }}
+          name: v${{ env.VERSION }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
+          body: |
+            ## Install
+
+            Installs the CLI and the web server as a [uv](https://docs.astral.sh/uv/) tool, and uv itself when it is missing.
+
+            **Linux or macOS**
+
+            ```bash
+            curl -fsSL https://github.com/ahnafnafee/local-llm-pdf-ocr/releases/download/v${{ env.VERSION }}/install.sh | sh -s ${{ env.VERSION }}
+            ```
+
+            **Windows PowerShell**
+
+            ```powershell
+            & ([scriptblock]::Create((irm https://github.com/ahnafnafee/local-llm-pdf-ocr/releases/download/v${{ env.VERSION }}/install.ps1))) ${{ env.VERSION }}
+            ```
+
+            Verify a download with `sha256sums.txt`, or with `gh attestation verify <file> --repo ahnafnafee/local-llm-pdf-ocr`.
           files: |
-            dist/*.whl
-            dist/*.tar.gz
-            dist/*.sigstore.json
+            dist/*
