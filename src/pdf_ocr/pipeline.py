@@ -640,18 +640,26 @@ class OCRPipeline:
         self, image_b64: str, out: list[tuple[list[float], str]], semaphore: asyncio.Semaphore,
     ) -> int:
         """Apply each bleed candidate only when a re-read of that box, with
-        the suspected neighbor painted out, no longer holds the shared words.
-        Mutates ``out``; returns the number of boxes trimmed."""
+        the suspected neighbor painted out, still reads the kept words but
+        no longer the shared ones. Anything less is inconclusive and keeps
+        the original text. Mutates ``out``; returns the number of boxes trimmed."""
         candidates = {}
         for cand in _neighbor_bleed_candidates(out):
             candidates.setdefault(cand[0], cand)  # one confirmation per box
 
         async def confirm(idx, kept, other, shared, at_end):
+            box = out[idx][0]
+            # Tilted-quad crops are rectified without masks, so their re-read proves nothing.
+            if getattr(box, "quad", None) is not None and abs(getattr(box, "angle", 0.0)) >= ANGLE_FLATTEN_DEG:
+                return idx, kept, False
             async with semaphore:
-                reread = await self._ocr_region(image_b64, out[idx][0], [out[other][0]])
+                reread = await self._ocr_region(image_b64, box, [out[other][0]])
             norm = [n for _, n in _bleed_words(reread)[1]]
+            kept_norm = [n for _, n in _bleed_words(kept)[1]]
             still = norm[-len(shared):] == shared if at_end else norm[:len(shared)] == shared
-            return idx, kept, not still
+            # An empty or unrelated re-read is no evidence of bleed.
+            agrees = bool(norm) and 2 * sum(w in norm for w in kept_norm) >= len(kept_norm)
+            return idx, kept, agrees and not still
 
         trimmed = 0
         for idx, kept, confirmed in await asyncio.gather(*(confirm(*c) for c in candidates.values())):

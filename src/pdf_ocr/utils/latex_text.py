@@ -33,6 +33,7 @@ _MATH = re.compile(r"\$\$(.{1,1000}?)\$\$|\$(.{1,1000}?)\$|\\\((.{1,1000}?)\\\)|
 _KEPT_SPACE = ""
 _LATEX_SYNTAX = re.compile(r"[\\^_{}]")
 _WRAPPERS = r"underline|overline|text|textrm|textbf|textit|mathrm|mathbf|mathit|mathsf|operatorname|boldsymbol|hat|bar|tilde|vec"
+_MATH_WRAPPERS = _WRAPPERS.replace("text|textrm|textbf|textit|", "")  # text wrappers are handled apart
 
 
 def _script(match: re.Match, table) -> str:
@@ -45,10 +46,11 @@ def _script(match: re.Match, table) -> str:
 def _math_to_text(expr: str) -> str:
     expr = re.sub(r"\\textcircled\{\s*(\d+)\s*\}", lambda m: _CIRCLED.get(m.group(1), m.group(1)), expr)
     # Text wrappers hold words, so their spaces survive the math-space join below.
-    for _ in range(3):  # innermost first, so nested text wrappers keep their spaces too
+    # Innermost wrappers first (\underline{\mathrm{PK}}); text wrappers hold words,
+    # so their spaces survive the math-space join below at any nesting.
+    for _ in range(4):
         expr = re.sub(r"\\text(?:rm|bf|it)?\s*\{([^{}]*)\}", lambda m: m.group(1).strip().replace(" ", _KEPT_SPACE), expr)
-    for _ in range(3):  # nested wrappers such as \underline{\mathrm{PK}}
-        expr = re.sub(rf"\\(?:{_WRAPPERS})\s*\{{([^{{}}]*)\}}", r"\1", expr)
+        expr = re.sub(rf"\\(?:{_MATH_WRAPPERS})\s*\{{([^{{}}]*)\}}", r"\1", expr)
     expr = re.sub(r"\\x(left|right)arrow\s*\{([^{}]*)\}",
                   lambda m: f" {'←' if m.group(1) == 'left' else '→'} {m.group(2)} ", expr)
     expr = re.sub(r"\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}", r"\1/\2", expr)

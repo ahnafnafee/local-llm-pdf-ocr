@@ -41,6 +41,7 @@ def test_html_tables_become_rows_of_text_and_document_brackets_stay():
 def test_text_wrappers_keep_their_spaces():
     assert latex_to_text(r"$\text{New York}$") == "New York"
     assert latex_to_text(r"$\text{New \textbf{York City}}$") == "New York City"
+    assert latex_to_text(r"$\text{New \underline{York}}$") == "New York"
     assert latex_to_text(r"$\underline{P K} ( S )$") == "PK(S)"
 
 

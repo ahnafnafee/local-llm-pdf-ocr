@@ -1113,3 +1113,32 @@ async def test_bleed_is_trimmed_only_when_a_masked_reread_drops_the_shared_words
         "processes are finite, but the data does not", "have an upper bound.",
         "Total amount", "Total amount payable",
     ]
+
+
+async def test_inconclusive_bleed_rereads_keep_the_original_text():
+    import asyncio
+    from types import SimpleNamespace
+    from pdf_ocr.core.geometry import OrientedBox
+    from pdf_ocr.pipeline import OCRPipeline
+
+    calls = []
+
+    async def empty_reread(image, bbox, mask_boxes=None):
+        calls.append(list(bbox))
+        return ""
+
+    fake = SimpleNamespace(_ocr_region=empty_reread)
+    suffix = [([0.05, 0.136, 0.90, 0.203], "the data does not have an upper bound"),
+              ([0.09, 0.190, 0.51, 0.229], "have an upper bound")]
+    prefix = [([0.1, 0.10, 0.8, 0.13], "Total amount"), ([0.1, 0.14, 0.8, 0.17], "Total amount payable")]
+    for out in (suffix, prefix):
+        before = [t for _, t in out]
+        assert await OCRPipeline._trim_confirmed_bleed(fake, "img", out, asyncio.Semaphore(1)) == 0
+        assert [t for _, t in out] == before
+
+    # A tilted line's crop is rectified without masks, so it is never re-read for bleed.
+    calls.clear()
+    tilted = OrientedBox([0.1, 0.14, 0.8, 0.17], quad=[[0.1, 0.15], [0.8, 0.14], [0.8, 0.17], [0.1, 0.18]], angle=8.0)
+    out = [([0.1, 0.10, 0.8, 0.13], "Total amount"), (tilted, "Total amount payable")]
+    assert await OCRPipeline._trim_confirmed_bleed(fake, "img", out, asyncio.Semaphore(1)) == 0
+    assert calls == [] and out[1][1] == "Total amount payable"
