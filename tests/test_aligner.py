@@ -463,12 +463,25 @@ def test_remote_detection_matches_the_local_box_shape(monkeypatch):
     assert box.confidence == 0.8 and box.angle == 0.0
 
 
-def test_detector_key_is_never_sent_over_plain_http():
+def test_detector_key_is_never_sent_over_plain_http(monkeypatch):
     import pytest
+    import requests
     from pdf_ocr.core.aligner import HybridAligner
 
+    proxies = {}
+    monkeypatch.setattr(requests.utils, "get_environ_proxies", lambda url, no_proxy=None: proxies)
     with pytest.raises(ValueError, match="https"):
         HybridAligner(detect_url="http://detector.example/detect", api_key="k")
     HybridAligner(detect_url="http://detector.example/detect")  # no key: allowed
+    HybridAligner(detect_url="https://detector.example/detect", api_key="k")
     HybridAligner(detect_url="http://127.0.0.1:8000/detect", api_key="k")
-    HybridAligner(detect_url="http://box.tailnet.ts.net:4001/detect", api_key="k")
+    tailnet = HybridAligner(detect_url="http://box.tailnet.ts.net:4001/detect", api_key="k")
+
+    # A proxy would see the bearer header in plaintext, so the exemption no longer holds,
+    # whether the proxy is configured before construction or before a request.
+    proxies["http"] = "http://proxy.example:8080"
+    with pytest.raises(ValueError, match="https"):
+        HybridAligner(detect_url="http://box.tailnet.ts.net:4001/detect", api_key="k")
+    with pytest.raises(ValueError, match="https"):
+        tailnet._detect_remote([b"img"])
+    HybridAligner(detect_url="https://box.tailnet.ts.net/detect", api_key="k")

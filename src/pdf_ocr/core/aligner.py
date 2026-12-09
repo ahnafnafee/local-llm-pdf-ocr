@@ -73,12 +73,24 @@ class HybridAligner:
         # A remote Surya service (POST {"items": [base64 image]}) replaces the local model.
         self.detect_url = detect_url
         self.api_key = api_key
-        if api_key and detect_url:
-            url = urlsplit(detect_url)
-            # Plain HTTP would expose the key; loopback and Tailscale (WireGuard) hosts are exempt.
-            local = url.hostname in ("localhost", "127.0.0.1", "::1") or (url.hostname or "").endswith(".ts.net")
-            if url.scheme != "https" and not local:
-                raise ValueError("Sending a Surya API key requires an https:// detect URL")
+        self._check_key_transport()
+
+    def _check_key_transport(self) -> None:
+        """Refuse to send the detector key where plain HTTP could expose it.
+
+        Plain HTTP is allowed only to loopback and Tailscale (``.ts.net``)
+        hosts, and only when no proxy applies to the URL: a proxy would
+        receive the bearer header in plaintext instead of the tunnel.
+        """
+        if not (self.api_key and self.detect_url):
+            return
+        url = urlsplit(self.detect_url)
+        if url.scheme == "https":
+            return
+        host = url.hostname or ""
+        direct = host in ("localhost", "127.0.0.1", "::1") or host.endswith(".ts.net")
+        if not direct or requests.utils.get_environ_proxies(self.detect_url):
+            raise ValueError("Sending a Surya API key requires an https:// detect URL")
 
     @property
     def detection_predictor(self):
@@ -111,6 +123,7 @@ class HybridAligner:
         ]
 
     def _detect_remote(self, images_bytes_list: list[bytes]) -> list:
+        self._check_key_transport()  # proxy settings can change after construction
         response = requests.post(
             self.detect_url,
             json={"items": [base64.b64encode(b).decode() for b in images_bytes_list]},
