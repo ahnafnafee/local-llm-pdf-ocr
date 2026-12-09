@@ -66,15 +66,20 @@ Connect any OpenAI-compatible vision server. Run it locally to keep documents on
 
 ## 🖥️ The Interface
 
-The web UI stays clean by default — drop a file, pick an engine, run — with the **full CLI option surface** one click away under **Advanced**. Dark mode included.
+The web UI keeps the common path short: lay your files on the glass, pick an engine and a model, and run. The **full CLI option surface** is one click away under **Advanced options**. Light and dark themes follow your system, and a toggle switches them.
 
 <div align="center">
-<img src="./examples/screenshots/web_ui_light.png" width="49%" alt="Web UI — light theme, curated default" />
-<img src="./examples/screenshots/web_ui_dark.png" width="49%" alt="Web UI — dark theme" />
+<img src="./examples/screenshots/web_ui_light.png" width="49%" alt="Web UI in the light theme, ready for files" />
+<img src="./examples/screenshots/web_ui_dark.png" width="49%" alt="Web UI in the dark theme with three files selected" />
 <br/><br/>
-<em>Engine · model · endpoint · DPI · pages · concurrency · dense-mode · preprocessing · HTML tuning — all of it, progressively disclosed.</em>
+<em>Progress follows the real pipeline stages: convert, detect, read, refine and embed. Each file gets its own result row, and a failed file does not stop the others.</em>
 <br/><br/>
-<img src="./examples/screenshots/web_ui_advanced.png" width="74%" alt="Web UI — advanced options expanded" />
+<img src="./examples/screenshots/web_ui_processing.png" width="49%" alt="Processing screen with per-stage progress" />
+<img src="./examples/screenshots/web_ui_results.png" width="49%" alt="Results for three files, one of which failed" />
+<br/><br/>
+<em>Engine, model, endpoint, DPI, pages, concurrency, LLM limits, dense mode, preprocessing and HTML tuning, grouped and shown only when they apply.</em>
+<br/><br/>
+<img src="./examples/screenshots/web_ui_advanced.png" width="74%" alt="Web UI with Advanced options open" />
 </div>
 
 <div align="right"><sub><a href="#top">↑ back to top</a></sub></div>
@@ -217,7 +222,7 @@ Managed with [`uv`](https://github.com/astral-sh/uv) for lightning-fast dependen
 
 ### 1. 🌐 Web Interface (Recommended)
 
-A modern dashboard with dark mode, live per-page progress, a text preview, and the **full option surface**.
+A local web app with light and dark themes, live per-stage progress, a text preview and the **full option surface**. It loads no third-party resources: the Google Sans font ships with the package.
 
 ```bash
 uv run local-llm-pdf-ocr-server --port 8000
@@ -225,11 +230,11 @@ uv run local-llm-pdf-ocr-server --port 8000
 
 Open `http://localhost:8000`, then:
 
-1. **Drop** a PDF or image (one or many).
-2. **Pick an engine** — Hybrid · Grounded · Text-only. The panel adapts to show only the relevant options.
-3. **Choose a model** — auto-discovered from your running endpoint (or type any name). Point at a different **endpoint** under Advanced.
-4. **Tune** DPI, pages, concurrency, dense-mode, preprocessing, HTML overlay options — or just hit **Run OCR**.
-5. **Download** each result, or click **View text** to inspect the raw extraction.
+1. **Drop** PDFs or images on the glass. Add more at any time, and remove any file from the list before you run.
+2. **Pick an engine**: Hybrid, Grounded or Text only. Advanced options show only the groups that apply.
+3. **Choose a model**. The list comes from your running endpoint, and you can type any name. The header shows which endpoint is in use; change it under **Advanced options**.
+4. **Tune** DPI, pages, concurrency, LLM limits, dense mode, preprocessing and HTML overlay options, or press **Run OCR**.
+5. **Watch** each stage complete, then **Download** each result or press **View text** to read the extracted text. With two or more files, you can also download all the text as one Markdown file.
 
 ### 2. 💻 Command Line Interface (CLI)
 
@@ -336,7 +341,7 @@ local-llm-pdf-ocr/
 │   │   ├── pdf.py             # PDFHandler: PDF/image I/O + sandwich-PDF embedding
 │   │   ├── html.py            # HTMLHandler: invisible-text overlay writer
 │   │   └── grounded.py        # Grounded backends (PromptedGroundedOCR, …) + parsers
-│   ├── static/                # Web UI assets bundled into the wheel
+│   ├── static/                # Web UI (HTML, CSS, JS, logo, bundled Google Sans) shipped in the wheel
 │   └── utils/                 # Crop / preprocess / image helpers
 ├── promo/                     # Remotion promo video (isolated Node subproject)
 ├── tests/                     # 455 fast + 29 Surya-integration tests

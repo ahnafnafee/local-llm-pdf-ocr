@@ -124,12 +124,17 @@ class ConnectionManager:
     def disconnect(self, client_id: str):
         self.active.pop(client_id, None)
 
-    async def send_progress(self, client_id: str, message: str, percent: int):
+    async def send_progress(
+        self, client_id: str, message: str, percent: int, stage: str | None = None,
+    ):
         ws = self.active.get(client_id)
         if ws is None:
             return
+        payload = {"status": message, "percent": percent}
+        if stage:
+            payload["stage"] = stage
         try:
-            await ws.send_json({"status": message, "percent": percent})
+            await ws.send_json(payload)
         except Exception:
             self.disconnect(client_id)
 
@@ -363,7 +368,9 @@ async def process_pdf(
         )
 
         async def on_progress(stage, current, total, message):
-            await manager.send_progress(client_id, message, stage_to_percent(stage, current, total))
+            await manager.send_progress(
+                client_id, message, stage_to_percent(stage, current, total), stage=stage,
+            )
 
         pages_text = await pipeline.run(
             input_path, output_path,
