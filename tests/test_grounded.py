@@ -156,7 +156,7 @@ class _StubGroundedBackend:
 
 @pytest.mark.parametrize("page_sizes", [[], [(1000, 1300)]])
 def test_pipeline_routes_to_grounded_when_backend_provided(
-    example_pdfs: dict[str, Path], tmp_path: Path, page_sizes,
+    scan_pdf: Path, tmp_path: Path, page_sizes,
 ):
     """Grounded path skips Surya entirely — no aligner or ocr_processor needed."""
     marker_blocks = [
@@ -166,7 +166,7 @@ def test_pipeline_routes_to_grounded_when_backend_provided(
     ]
     backend = _StubGroundedBackend(marker_blocks, page_sizes=page_sizes)
 
-    input_pdf = str(example_pdfs["digital.pdf"])
+    input_pdf = str(scan_pdf)
     output_pdf = str(tmp_path / "grounded_out.pdf")
 
     pipe = OCRPipeline(pdf_handler=PDFHandler(), grounded_backend=backend)

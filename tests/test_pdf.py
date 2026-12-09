@@ -304,3 +304,87 @@ def test_native_html_table_embeds_visible_cells_at_row_positions():
         assert "Alpha Beta" in text and "Gamma Delta" in text
         assert "<table>" not in text and "<td>" not in text
         assert page.search_for("Alpha")[0].y0 < page.search_for("Gamma")[0].y0
+
+
+def _words(page) -> dict[str, fitz.Rect]:
+    return {w[4]: fitz.Rect(w[:4]) for w in page.get_text("words")}
+
+
+def test_embed_reuses_source_image_streams_without_reencoding(pdf_handler: PDFHandler, tmp_path: Path):
+    src_path, out_path = tmp_path / "scan.pdf", tmp_path / "out.pdf"
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 1200, 800), False)
+    pix.set_rect(pix.irect, (240, 240, 240))
+    pix.set_rect(fitz.IRect(100, 100, 700, 160), (10, 10, 10))
+    with fitz.open() as src:
+        page = src.new_page(width=600, height=400)
+        page.insert_image(page.rect, stream=pix.tobytes("png"))
+        src.save(src_path)
+
+    pdf_handler.embed_structured_text(str(src_path), str(out_path), {0: [([0.08, 0.12, 0.6, 0.2], "HEADLINE")]})
+
+    with fitz.open(src_path) as src, fitz.open(out_path) as out:
+        (src_xref, *_), = src[0].get_images()
+        (out_xref, *_), = out[0].get_images()
+        before, after = src.extract_image(src_xref), out.extract_image(out_xref)
+        assert (after["width"], after["height"], after["ext"]) == (1200, 800, before["ext"])
+        assert after["image"] == before["image"]
+        assert "HEADLINE" in out[0].get_text()
+
+
+def test_embed_keeps_visible_text_and_skips_ocr_boxes_over_it(pdf_handler: PDFHandler, tmp_path: Path):
+    src_path, out_path = tmp_path / "digital.pdf", tmp_path / "out.pdf"
+    with fitz.open() as src:
+        page = src.new_page(width=600, height=400)
+        page.insert_text((60, 80), "INVOICE", fontsize=24)
+        src.save(src_path)
+
+    pdf_handler.embed_structured_text(str(src_path), str(out_path), {0: [
+        ([0.1, 0.14, 0.28, 0.22], "INV0ICE"),   # a misread of the page's own visible text
+        ([0.1, 0.6, 0.5, 0.7], "STAMPED"),     # content only in the page image
+    ]})
+
+    with fitz.open(out_path) as out:
+        text = out[0].get_text()
+        assert text.count("INVOICE") == 1 and "INV0ICE" not in text
+        assert "STAMPED" in text
+        visible = [s for s in out[0].get_texttrace() if s["type"] != 3]
+        assert visible, "the page's own visible text was removed"
+
+
+def test_embed_replaces_an_earlier_invisible_ocr_layer(pdf_handler: PDFHandler, tmp_path: Path):
+    src_path, out_path = tmp_path / "ocrd.pdf", tmp_path / "out.pdf"
+    with fitz.open() as src:
+        page = src.new_page(width=600, height=400)
+        page.draw_rect(fitz.Rect(50, 50, 550, 350), fill=(0.9, 0.9, 0.9), color=None)
+        page.insert_text((60, 80), "OLDLAYER", fontsize=24, render_mode=3)
+        src.save(src_path)
+
+    pdf_handler.embed_structured_text(str(src_path), str(out_path), {0: [([0.1, 0.14, 0.4, 0.22], "NEWLAYER")]})
+
+    with fitz.open(out_path) as out:
+        text = out[0].get_text()
+        assert "NEWLAYER" in text and "OLDLAYER" not in text
+        assert out[0].get_drawings(), "line art was removed with the old text"
+
+
+@pytest.mark.parametrize("rotation", [90, 180, 270])
+def test_embed_places_text_on_the_displayed_rotated_page(pdf_handler: PDFHandler, tmp_path: Path, rotation: int):
+    src_path, out_path = tmp_path / "rotated.pdf", tmp_path / "out.pdf"
+    with fitz.open() as src:
+        page = src.new_page(width=600, height=400)
+        page.draw_rect(page.rect, fill=(0.95, 0.95, 0.95), color=None)
+        page.set_rotation(rotation)
+        displayed = (page.rect.width, page.rect.height)
+        src.save(src_path)
+        before = page.get_pixmap(dpi=36).samples
+
+    box = [0.05, 0.05, 0.6, 0.12]  # top-left of the page as displayed
+    pdf_handler.embed_structured_text(str(src_path), str(out_path), {0: [(box, "TOPLEFT")]})
+
+    with fitz.open(out_path) as out:
+        page = out[0]
+        assert (page.rect.width, page.rect.height) == displayed
+        assert page.get_pixmap(dpi=36).samples == before
+        word = _words(page)["TOPLEFT"]
+        target = fitz.Rect(box[0] * displayed[0], box[1] * displayed[1], box[2] * displayed[0], box[3] * displayed[1])
+        assert abs(word & target) / abs(word) > 0.9

@@ -57,13 +57,14 @@ def pdf_handler() -> PDFHandler:
     return PDFHandler()
 
 
+
 class TestSingleBoxPosition:
     """A single marker embedded at a known bbox must be retrievable at that bbox."""
 
     def test_marker_lands_inside_its_bbox(
-        self, pdf_handler, example_pdfs: dict[str, Path], tmp_path: Path
+        self, pdf_handler, scan_pdf: Path, tmp_path: Path
     ):
-        input_pdf = str(example_pdfs["digital.pdf"])
+        input_pdf = str(scan_pdf)
         output_pdf = str(tmp_path / "single_box.pdf")
 
         marker = "ZETAMARK"
@@ -95,9 +96,9 @@ class TestMultiBoxIsolation:
     """Multiple markers in distinct boxes must not cross-contaminate."""
 
     def test_three_markers_stay_in_their_own_boxes(
-        self, pdf_handler, example_pdfs: dict[str, Path], tmp_path: Path
+        self, pdf_handler, scan_pdf: Path, tmp_path: Path
     ):
-        input_pdf = str(example_pdfs["digital.pdf"])
+        input_pdf = str(scan_pdf)
         output_pdf = str(tmp_path / "three_box.pdf")
 
         layout = [
@@ -135,9 +136,9 @@ class TestClipExtraction:
     """`get_text('text', clip=rect)` should return exactly the marker we placed."""
 
     def test_clip_returns_embedded_marker_only(
-        self, pdf_handler, example_pdfs: dict[str, Path], tmp_path: Path
+        self, pdf_handler, scan_pdf: Path, tmp_path: Path
     ):
-        input_pdf = str(example_pdfs["digital.pdf"])
+        input_pdf = str(scan_pdf)
         output_pdf = str(tmp_path / "clip_test.pdf")
 
         marker = "CLIPMARKER"
@@ -163,9 +164,9 @@ class TestNoLeakageOutsideBox:
     """Text outside the embedded bbox should not contain the marker."""
 
     def test_marker_does_not_leak_into_other_quadrants(
-        self, pdf_handler, example_pdfs: dict[str, Path], tmp_path: Path
+        self, pdf_handler, scan_pdf: Path, tmp_path: Path
     ):
-        input_pdf = str(example_pdfs["digital.pdf"])
+        input_pdf = str(scan_pdf)
         output_pdf = str(tmp_path / "leak_test.pdf")
 
         marker = "TOPLEFTMARKER"
@@ -196,9 +197,9 @@ class TestFullBboxCoverage:
     """
 
     def test_short_text_in_wide_box_covers_full_width(
-        self, pdf_handler, example_pdfs: dict[str, Path], tmp_path: Path
+        self, pdf_handler, scan_pdf: Path, tmp_path: Path
     ):
-        input_pdf = str(example_pdfs["digital.pdf"])
+        input_pdf = str(scan_pdf)
         output_pdf = str(tmp_path / "wide_cover.pdf")
 
         bbox_norm = [0.20, 0.30, 0.70, 0.34]  # 50% wide, 4% tall
@@ -222,7 +223,7 @@ class TestFullBboxCoverage:
         )
 
     def test_right_half_of_wide_box_returns_text(
-        self, pdf_handler, example_pdfs: dict[str, Path], tmp_path: Path
+        self, pdf_handler, scan_pdf: Path, tmp_path: Path
     ):
         """The right half of a wide box must return SOMETHING. Before the
         fix, the invisible text ended partway across the box and the right
@@ -230,7 +231,7 @@ class TestFullBboxCoverage:
         stretched word returns the word's tail characters (not the whole
         word — that's physically correct: selection maps to the pixel
         extents of the stretched glyphs)."""
-        input_pdf = str(example_pdfs["digital.pdf"])
+        input_pdf = str(scan_pdf)
         output_pdf = str(tmp_path / "right_half.pdf")
 
         bbox_norm = [0.20, 0.30, 0.70, 0.34]
@@ -257,11 +258,11 @@ class TestFullBboxCoverage:
         )
 
     def test_no_vertical_overflow(
-        self, pdf_handler, example_pdfs: dict[str, Path], tmp_path: Path
+        self, pdf_handler, scan_pdf: Path, tmp_path: Path
     ):
         """Glyphs must not extend above or below the bbox — otherwise they
         bleed into neighbouring rows."""
-        input_pdf = str(example_pdfs["digital.pdf"])
+        input_pdf = str(scan_pdf)
         output_pdf = str(tmp_path / "no_overflow.pdf")
 
         bbox_norm = [0.20, 0.40, 0.70, 0.44]
@@ -289,14 +290,14 @@ class TestFullBboxCoverage:
             )
 
     def test_multiline_real_bbox_splits_per_line_not_full_page(
-        self, pdf_handler, example_pdfs: dict[str, Path], tmp_path: Path
+        self, pdf_handler, scan_pdf: Path, tmp_path: Path
     ):
         """A grounded VLM that joined two visual lines into one element
         with embedded "\\n" must NOT be redirected to the full-page
         fallback rect (which would shift the text to the page top and
         clobber following lines). Each line should land at its own
         vertical sub-slice of the original bbox."""
-        input_pdf = str(example_pdfs["digital.pdf"])
+        input_pdf = str(scan_pdf)
         output_pdf = str(tmp_path / "multiline_real.pdf")
 
         # Real (non-full-page) bbox in the middle of the page.
@@ -335,7 +336,7 @@ class TestFullBboxCoverage:
         )
 
     def test_padded_single_line_bbox_does_not_split(
-        self, pdf_handler, example_pdfs: dict[str, Path], tmp_path: Path
+        self, pdf_handler, scan_pdf: Path, tmp_path: Path
     ):
         """Surya's bboxes around handwritten single lines often have
         generous vertical padding (e.g. "Typen 23" comes back as a
@@ -344,7 +345,7 @@ class TestFullBboxCoverage:
         line into two halves stacked vertically. The combined gate
         (norm height > 0.07 AND aspect > 0.20) should keep this single
         line intact at one y position."""
-        input_pdf = str(example_pdfs["digital.pdf"])
+        input_pdf = str(scan_pdf)
         output_pdf = str(tmp_path / "padded_single.pdf")
 
         # 2 words, aspect ≈ 0.27 (handwriting-like padding), but the
@@ -365,7 +366,7 @@ class TestFullBboxCoverage:
         )
 
     def test_tall_bbox_with_joined_phrase_splits_per_line(
-        self, pdf_handler, example_pdfs: dict[str, Path], tmp_path: Path
+        self, pdf_handler, scan_pdf: Path, tmp_path: Path
     ):
         """Surya occasionally groups two handwritten visual lines into
         one tall bbox (e.g. "schwache Grenzen / im Kopf"). The DP matches
@@ -374,7 +375,7 @@ class TestFullBboxCoverage:
         of the bbox — making the upper visual line empty in the search
         layer. With the split, words distribute across N sub-rects so
         selecting either visual line returns the right substring."""
-        input_pdf = str(example_pdfs["digital.pdf"])
+        input_pdf = str(scan_pdf)
         output_pdf = str(tmp_path / "tall_split.pdf")
 
         # Tall bbox spanning ~10% of page height with no embedded \n —
@@ -412,13 +413,13 @@ class TestFullBboxCoverage:
         )
 
     def test_full_page_fallback_still_uses_full_page_rect(
-        self, pdf_handler, example_pdfs: dict[str, Path], tmp_path: Path
+        self, pdf_handler, scan_pdf: Path, tmp_path: Path
     ):
         """When the aligner sees zero detected boxes it emits a full-page
         bbox [0,0,1,1] with newline-joined text — that path must still
         flow into the textbox-style fallback so all the LLM text stays
         searchable somewhere on the page."""
-        input_pdf = str(example_pdfs["digital.pdf"])
+        input_pdf = str(scan_pdf)
         output_pdf = str(tmp_path / "fullpage_fallback.pdf")
 
         joined = "AAA\nBBB\nCCC"
@@ -432,12 +433,12 @@ class TestFullBboxCoverage:
             assert marker in full_text, f"fallback dropped marker {marker!r}"
 
     def test_long_text_in_narrow_box_compresses(
-        self, pdf_handler, example_pdfs: dict[str, Path], tmp_path: Path
+        self, pdf_handler, scan_pdf: Path, tmp_path: Path
     ):
         """Long text in a narrow box must still land inside the box — the
         horizontal-scale path handles `scale_x < 1` by compressing glyphs,
         not by silently overflowing width."""
-        input_pdf = str(example_pdfs["digital.pdf"])
+        input_pdf = str(scan_pdf)
         output_pdf = str(tmp_path / "compress.pdf")
 
         bbox_norm = [0.20, 0.50, 0.35, 0.54]
