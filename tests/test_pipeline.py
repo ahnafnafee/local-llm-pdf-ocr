@@ -1068,3 +1068,22 @@ class TestTextOnly:
         pipe = OCRPipeline(aligner=_StubAligner(), pdf_handler=_StubPDF(n_pages=1))
         with pytest.raises(ValueError, match="text_only"):
             await pipe.run("in.pdf", "out.txt", text_only=True)
+
+
+
+def test_neighbor_bleed_is_trimmed_from_the_borrowing_read():
+    from pdf_ocr.pipeline import _trim_neighbor_bleed
+
+    boxes = [
+        ([0.05, 0.136, 0.90, 0.203], "processes are finite, but the data does not have an upper bound"),
+        ([0.09, 0.190, 0.51, 0.229], "have an upper bound."),
+        ([0.05, 0.300, 0.90, 0.340], "comparatively, p. 2 - the input data"),
+        ([0.05, 0.330, 0.90, 0.370], "the input data needs formatting"),
+        ([0.05, 0.600, 0.90, 0.640], "upper bound"),
+    ]
+    assert _trim_neighbor_bleed(boxes) == 1
+    assert boxes[0][1] == "processes are finite, but the data does not"
+    assert boxes[1][1] == "have an upper bound."
+    assert boxes[2][1] == "comparatively, p. 2 - the input data"
+    assert boxes[3][1] == "the input data needs formatting"  # partial overlap of words: kept
+    assert boxes[4][1] == "upper bound"

@@ -627,6 +627,7 @@ class OCRPipeline:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
         out = [(bbox, results.get(i, "")) for i, (bbox, _) in enumerate(structured)]
+        _trim_neighbor_bleed(out)
         cleared = _drop_overlap_duplicates(out)
         if cleared:
             logging.info(
@@ -842,6 +843,51 @@ def _box_overlap_ratio(a: list[float], b: list[float]) -> float:
     if smaller <= 0:
         return 0.0
     return (ix1 - ix0) * (iy1 - iy0) / smaller
+
+
+def _trim_neighbor_bleed(page_boxes: list[tuple[list[float], str]]) -> int:
+    """
+    Mutate ``page_boxes`` in place: remove a vertically adjacent line's
+    text that bled into a box's read. Returns the number of boxes trimmed.
+
+    A crop's padding (and unmasked handwriting pages) can show the top of
+    the next line or the bottom of the previous one, and the VLM then
+    transcribes it too: box A reads "...does not have an upper bound"
+    while box B below reads "have an upper bound". When A's words end
+    with all of B's words (or B's start with all of A's), those words are
+    cut from the read that borrowed them. Exact word matching only, at
+    least two words, never a whole read.
+    """
+    def words(text: str) -> tuple[list[str], list[tuple[int, str]]]:
+        # (token index, normalized word); punctuation-only tokens carry no word.
+        tokens = text.split()
+        normed = ((k, re.sub(r"\W+", "", t.lower())) for k, t in enumerate(tokens))
+        return tokens, [(k, n) for k, n in normed if n]
+
+    trimmed = 0
+    for i, (a_box, _a) in enumerate(page_boxes):
+        for j, (b_box, _b) in enumerate(page_boxes):
+            a_h, b_h = a_box[3] - a_box[1], b_box[3] - b_box[1]
+            x_overlap = min(a_box[2], b_box[2]) - max(a_box[0], b_box[0])
+            narrower = min(a_box[2] - a_box[0], b_box[2] - b_box[0])
+            # B is the next line below A: they share at most a sliver of height
+            # (more is one region read twice, which the overlap dedup handles).
+            v_overlap = a_box[3] - b_box[1]
+            if (i == j or narrower <= 0 or x_overlap < 0.5 * narrower or b_box[1] <= a_box[1]
+                    or not -0.5 * min(a_h, b_h) < v_overlap < 0.5 * min(a_h, b_h)):
+                continue
+            a_tokens, a_words = words(page_boxes[i][1])
+            b_tokens, b_words = words(page_boxes[j][1])
+            a_norm, b_norm = [n for _, n in a_words], [n for _, n in b_words]
+            if len(b_norm) >= 2 and len(a_norm) > len(b_norm) and a_norm[-len(b_norm):] == b_norm:
+                cut = a_words[-len(b_norm)][0]
+                page_boxes[i] = (a_box, " ".join(a_tokens[:cut]))
+                trimmed += 1
+            elif len(a_norm) >= 2 and len(b_norm) > len(a_norm) and b_norm[:len(a_norm)] == a_norm:
+                cut = b_words[len(a_norm) - 1][0] + 1
+                page_boxes[j] = (b_box, " ".join(b_tokens[cut:]))
+                trimmed += 1
+    return trimmed
 
 
 def _drop_overlap_duplicates(
