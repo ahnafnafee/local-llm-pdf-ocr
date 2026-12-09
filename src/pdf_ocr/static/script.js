@@ -488,9 +488,9 @@ async function processFiles(files) {
             results.push(await processOne(files[i]));
         } catch (error) {
             console.error(error);
-            stopTimer();
-            // Record the failure and keep going with the remaining files.
-            results.push({ name: files[i].name, error: error.message || 'failed' });
+            const secs = stopTimer();
+            // Record the failure, with its time, and keep going with the remaining files.
+            results.push({ name: files[i].name, error: error.message || 'failed', secs });
         }
     }
 
