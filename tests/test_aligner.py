@@ -418,3 +418,46 @@ class TestReadingOrderSort:
             assert max(xs) - min(xs) < 0.1, f"column band leaked at {start}"
         # Across runs, x must be increasing (left → right).
         assert x_centers[0] < x_centers[3] < x_centers[6]
+
+
+def test_detection_cache_reuses_boxes_without_the_detector(tmp_path, monkeypatch):
+    from pdf_ocr.core.aligner import HybridAligner
+    from pdf_ocr.core.geometry import OrientedBox
+
+    calls = []
+    box = OrientedBox([0.1, 0.2, 0.3, 0.4], quad=[0.1, 0.2, 0.3, 0.2, 0.3, 0.4, 0.1, 0.4],
+                      angle=0.0, confidence=0.9)
+    monkeypatch.setattr(HybridAligner, "_detect", lambda self, imgs: calls.append(len(imgs)) or [[box] for _ in imgs])
+    first = HybridAligner(cache_dir=tmp_path).get_detected_boxes_batch([b"a", b"b"])
+    again = HybridAligner(cache_dir=tmp_path).get_detected_boxes_batch([b"b", b"a", b"c"])
+    assert calls == [2, 1]
+    assert again[0] == first[0] == [box]
+    assert again[0][0].quad == box.quad and again[0][0].confidence == 0.9
+
+
+def test_remote_detection_matches_the_local_box_shape(monkeypatch):
+    import httpx
+    from pdf_ocr.core.aligner import HybridAligner
+
+    sent = {}
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"results": [{"bboxes": [{"polygon": [[10, 20], [50, 20], [50, 40], [10, 40]],
+                                             "confidence": 0.8}]}]}
+
+    def post(url, json, headers, timeout):
+        sent.update(url=url, items=json["items"], auth=headers.get("Authorization"))
+        return Response()
+
+    monkeypatch.setattr(httpx, "post", post)
+    import io
+    from PIL import Image
+    buf = io.BytesIO(); Image.new("RGB", (100, 200), "white").save(buf, "PNG")
+    [[box]] = HybridAligner(detect_url="http://svc/detect", api_key="k").get_detected_boxes_batch([buf.getvalue()])
+    assert sent["url"] == "http://svc/detect" and sent["auth"] == "Bearer k" and len(sent["items"]) == 1
+    assert list(box) == [0.1, 0.1, 0.5, 0.2]
+    assert box.confidence == 0.8 and box.angle == 0.0
