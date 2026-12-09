@@ -14,7 +14,7 @@
   "paddleocr-vl": {
     "match": "paddleocr-vl",
     "image_first": true, "page_prompt": "OCR:", "crop_prompt": "OCR:",
-    "grounding_prompt": "Spotting:", "grounding_format": "paddle"
+    "grounding_prompt": "Spotting:", "grounding_format": "paddle", "max_image_dim": 1536
   },
   "glm-ocr": {
     "_source": "github.com/zai-org/GLM-OCR glmocr/config.yaml and page_loader.py: layout-region crops, image first, 'Text Recognition:', greedy decoding with repetition_penalty 1.1.",
