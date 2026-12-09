@@ -683,7 +683,7 @@ function buildResultRow(r) {
 
 const drawerTitle = document.getElementById('drawer-title');
 function openTextDrawer(textMap, fileName) {
-    if (drawerTitle) drawerTitle.textContent = fileName ? `Text from ${fileName}` : 'Recognized text';
+    if (drawerTitle) { drawerTitle.textContent = fileName ? `Text from ${fileName}` : 'Recognized text'; drawerTitle.title = drawerTitle.textContent; }
     textContent.replaceChildren();
     for (const [page, lines] of Object.entries(textMap)) {
         const block = document.createElement('div');
