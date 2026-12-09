@@ -9,11 +9,14 @@ bound the UI presents is *re-validated* here, because a direct caller
 
 import asyncio
 import json
+import logging
 import os
+import re
 import shutil
 import tempfile
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import FastAPI, File, Form, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
@@ -71,6 +74,26 @@ _DENSE_MODES = ("auto", "always", "never")
 _PREPROCESS_MODES = ("auto", "always", "never")
 _HTML_MODES = ("scaled", "letter-spacing", "full-height")
 _INPUT_SUFFIXES = frozenset({".pdf"}) | IMAGE_EXTENSIONS
+# Job ids name temp files, so they must not carry path separators or dots.
+_JOB_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+logger = logging.getLogger(__name__)
+
+
+def _text_path(job_id: str) -> str | None:
+    """Temp path of a job's extracted text, or None for an unsafe id."""
+    if not _JOB_ID.fullmatch(job_id):
+        return None
+    return os.path.join(tempfile.gettempdir(), f"text_{job_id}.json")
+
+
+def _loggable_endpoint(base: str) -> str:
+    """`base` without user info, query or fragment, which can carry secrets."""
+    try:
+        url = urlsplit(base)
+    except ValueError:
+        return "<invalid endpoint>"
+    return urlunsplit((url.scheme, url.netloc.rpartition("@")[2], url.path, "", ""))
 
 
 class _OptionError(ValueError):
@@ -190,8 +213,11 @@ async def list_models(api_base: str = ""):
         async with OpenAICompatibleClient(config) as client:
             models = await client.list_models()
         return {"endpoint": config.api_base, "default": default_model, "models": models}
-    except Exception as e:
-        return {"endpoint": base, "default": default_model, "models": [], "error": str(e)}
+    except Exception as exc:
+        # Exception text and tracebacks can echo caller-supplied credentials; log the type only.
+        logger.warning("model listing failed for %s: %s", _loggable_endpoint(base), type(exc).__name__)
+        return {"endpoint": base, "default": default_model, "models": [],
+                "error": "Could not list models from this endpoint"}
 
 
 @app.websocket("/ws/{client_id}")
@@ -246,6 +272,10 @@ async def process_pdf(
     Every enum and numeric bound is validated here rather than trusted
     from the client — a direct caller bypasses the browser entirely.
     """
+    text_path = _text_path(client_id)
+    if text_path is None:
+        return JSONResponse(status_code=400, content={"error": "invalid client_id"})
+
     # --- normalize engine (text_only is the legacy synonym) ---
     if text_only:
         engine = "text"
@@ -383,7 +413,6 @@ async def process_pdf(
         )
 
         # Save per-page raw LLM text so the UI's "View Text" preview can fetch it.
-        text_path = os.path.join(tempfile.gettempdir(), f"text_{client_id}.json")
         with open(text_path, "w", encoding="utf-8") as f:
             json.dump({str(k): v for k, v in pages_text.items()}, f)
 
@@ -409,8 +438,8 @@ async def process_pdf(
 
 @app.get("/text/{job_id}")
 async def get_text(job_id: str):
-    text_path = os.path.join(tempfile.gettempdir(), f"text_{job_id}.json")
-    if os.path.exists(text_path):
+    text_path = _text_path(job_id)
+    if text_path and os.path.exists(text_path):
         return FileResponse(text_path, media_type="application/json")
     return JSONResponse(status_code=404, content={"error": "Text not found"})
 

@@ -93,6 +93,9 @@ def client(monkeypatch, skip_model_verification):
     return TestClient(server_mod.app)
 
 
+UNSAFE_IDS = ["../x", "a/b", "..\\x", "a\\..\\..\\secret", "x.json", "", "a" * 65]
+
+
 def _post_process(
     client, *, format: str | None, filename: str = "scan.pdf", text_only: bool | None = None,
 ):
@@ -182,6 +185,19 @@ class TestUnchangedRoutes:
         resp = client.get("/text/no-such-job")
         assert resp.status_code == 404
 
+    @pytest.mark.parametrize("job_id", UNSAFE_IDS)
+    def test_unsafe_job_ids_never_name_a_file(self, job_id):
+        from pdf_ocr.server import _text_path
+        assert _text_path(job_id) is None
+
+    def test_text_endpoint_ignores_unsafe_id(self, client, tmp_path, monkeypatch):
+        # A readable file one level above the temp dir must stay out of reach.
+        monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path / "t"))
+        (tmp_path / "t" / "text_a").mkdir(parents=True)
+        (tmp_path / "secret.json").write_text("{}")
+        resp = client.get("/text/a%5C..%5C..%5Csecret")
+        assert resp.status_code == 404
+
 
 def _post(client, *, filename: str = "scan.pdf", content_type: str = "application/pdf", body: bytes = b"%PDF-1.4\ntest\n%%EOF\n", **fields):
     """POST /process with arbitrary option fields (all stringified)."""
@@ -189,6 +205,13 @@ def _post(client, *, filename: str = "scan.pdf", content_type: str = "applicatio
     data = {"client_id": "test-client"}
     data.update({k: str(v) for k, v in fields.items()})
     return client.post("/process", files=files, data=data)
+
+
+@pytest.mark.parametrize("client_id", UNSAFE_IDS)
+def test_process_rejects_unsafe_client_id(client, client_id):
+    files = {"file": ("scan.pdf", io.BytesIO(b"%PDF-1.4\n"), "application/pdf")}
+    resp = client.post("/process", files=files, data={"client_id": client_id})
+    assert resp.status_code in (400, 422)
 
 
 class TestModelsEndpoint:
@@ -267,7 +290,38 @@ class TestModelsEndpoint:
         body = resp.json()
         assert body["models"] == []
         assert "error" in body
+        # Upstream error text stays in the server log, not the response.
+        assert "connection refused" not in resp.text
         assert body["endpoint"] == "http://localhost:9/v1"
+
+    @pytest.mark.parametrize("api_base, logged", [
+        ("http://user:secret@llm.test:8080/v1?key=secret#secret", "http://llm.test:8080/v1"),
+        ("http://[::1", "<invalid endpoint>"),
+        # urlsplit's NFKC check raises with the whole netloc, password included.
+        ("http://user:secret@host℀/v1", "ValueError"),
+    ])
+    def test_failure_log_omits_endpoint_secrets(self, client, caplog, api_base, logged):
+        with caplog.at_level("WARNING", logger="pdf_ocr.server"):
+            resp = client.get("/models", params={"api_base": api_base})
+        assert resp.status_code == 200, resp.text
+        assert logged in caplog.text
+        assert "secret" not in caplog.text
+
+    def test_failure_log_omits_upstream_exception_text(self, client, caplog, monkeypatch):
+        from pdf_ocr.inference import OpenAICompatibleClient
+
+        async def leaky(self):
+            try:
+                raise OSError("inner token=secret")
+            except OSError as inner:
+                raise RuntimeError("401 for key secret") from inner
+
+        monkeypatch.setattr(OpenAICompatibleClient, "list_models", leaky)
+        with caplog.at_level("WARNING", logger="pdf_ocr.server"):
+            resp = client.get("/models", params={"api_base": "http://llm.test/v1"})
+        assert resp.status_code == 200, resp.text
+        assert "RuntimeError" in caplog.text
+        assert "secret" not in caplog.text
 
 
 class TestProcessOptions:
