@@ -48,6 +48,12 @@ The red rectangle marks the original annotation region. The notes content check 
 requires `FK can have null value`, as written on page 1; its former `PK` reading was
 false. Model text must satisfy the corrected fact without the former edit allowance.
 
+The handwritten and hybrid (handwritten form) references were checked against their
+source pages rendered at 144 dpi on 2026-12-09. Every block matched what is written,
+so those fixtures are unchanged. Two readings stay as annotated because the page is
+ambiguous: the loosely written first "Halting" and "Conjunction", which may lack
+its first "n". The digital reference has not been checked this way.
+
 Dense reference version 3 adds the previously omitted printed exercise panel on
 source page 3. Its 16 lines and source-pixel coordinates were transcribed from a
 600 dpi rendering and are recorded in
