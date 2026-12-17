@@ -54,14 +54,15 @@ def _math_parser_context():
     return context
 
 
-_MATH = re.compile(r'(?<!\\)\$\$[\s\S]+?(?<!\\)\$\$|(?<![\\$])\$(?!\$)[^\n$]+?(?<!\\)\$(?!\$)'
-                   r'|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]')
+# Single-dollar math cannot cross another dollar. For multiline delimiters,
+# scan each consumed span once and remember failed searches per code-free part.
+_MATH_START = re.compile(r'(?<!\\)\$\$|\\[(\[]|(?<![\\$])\$(?!\$)[^\n$]+(?<!\\)\$(?!\$)')
+_MATH_END = {'$$': re.compile(r'(?<!\\)\$\$'), r'\(': re.compile(r'\\\)'), r'\[': re.compile(r'\\\]')}
 _CODE = re.compile(r'(```[\s\S]*?(?:```|$)|`[^`\n]*`)')
 
 
 def _visible_math(text: str) -> str:
-    def convert(match):
-        source = match[0]
+    def convert(source):
         # Currency pairs are not a mathematical environment.
         if source.startswith('$') and re.match(r'\$\d', source) and '\\' not in source:
             return source
@@ -79,7 +80,30 @@ def _visible_math(text: str) -> str:
         except (ValueError, IndexError):
             return source
 
-    return ''.join(part if i % 2 else _MATH.sub(convert, part)
+    def render(part):
+        missing = set()
+        start = pos = 0
+        while match := _MATH_START.search(part, pos):
+            marker = match[0]
+            end = match.end()
+            if marker in _MATH_END:
+                # Require a nonempty body. A failed search rules out all
+                # later openers of this kind, including overlapping dollars.
+                if marker in missing:
+                    pos = match.start() + 1
+                    continue
+                close = _MATH_END[marker].search(part, end + 1)
+                if close is None:
+                    missing.add(marker)
+                    pos = match.start() + 1
+                    continue
+                end = close.end()
+            yield part[start:match.start()]
+            yield convert(part[match.start():end])
+            start = pos = end
+        yield part[start:]
+
+    return ''.join(part if i % 2 else ''.join(render(part))
                    for i, part in enumerate(_CODE.split(text)))
 
 

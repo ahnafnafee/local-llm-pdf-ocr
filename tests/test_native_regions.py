@@ -132,6 +132,20 @@ def test_ordered_line_recovery_rejects_distant_rows_and_multiple_columns():
     assert anchor_local_blocks(displaced, columns) == displaced
 
 
+def test_paragraph_words_preserve_math_and_resume_after_bare_parenthesis():
+    from pdf_ocr.core.native_regions import _paragraph_words
+
+    text = r'\( incomplete ) \(a b\)$c d$ \$5'
+    assert list(_paragraph_words(text)) == [r'\(', 'incomplete', ')', r'\(a b\)', '$c d$', r'\$5']
+
+
+def test_long_unclosed_paragraph_preserves_both_rows():
+    boxes = [[.1,.2,.6,.21], [.1,.212,.6,.222]]
+    text = ' '.join([r'\('] * 20000)
+    result = anchor_local_blocks([GroundedBlock([.1,.2,.6,.222], text, 0)], boxes)
+    assert [b.text for b in result] == [' '.join([r'\('] * 10000)] * 2
+
+
 def test_joined_paragraph_restores_source_rows_without_losing_words_or_inline_math():
     boxes = [[.1,.2,.6,.21], [.1,.212,.4,.222], [.1,.23,.4,.24]]
     text = r'An example relation with a dependency $A \rightarrow B$ and several words'

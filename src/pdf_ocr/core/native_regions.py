@@ -8,6 +8,7 @@ from dataclasses import replace
 from collections import Counter
 from statistics import median
 from difflib import SequenceMatcher
+from itertools import accumulate
 import re
 
 from pdf_ocr.core._layout import split_multi_line_bbox, searchable_text, table_cell_segments
@@ -179,6 +180,32 @@ def _stacked_rows(rectangles):
                     for a, b in zip(rectangles, rectangles[1:])))
 
 
+_WORD_START = re.compile(r'\S')
+_WORD = re.compile(r'\S+')
+_INLINE_DOLLAR = re.compile(r'\$(?!\$)[^$]+(?<!\\)\$')
+
+
+def _paragraph_words(text):
+    # The first ')' decides every pending opener before it. Cache that
+    # boundary even when it is a bare ')' or there is no closer at all.
+    boundary = -1
+    pos = 0
+    while word := _WORD_START.search(text, pos):
+        start = word.start()
+        if text.startswith(r'\(', start):
+            if boundary < start:
+                boundary = text.find(')', start + 2)
+                if boundary == -1:
+                    boundary = len(text)
+            if boundary < len(text) and text[boundary - 1] == '\\':
+                pos = boundary + 1
+        elif text[start] == '$' and (math := _INLINE_DOLLAR.match(text, start)):
+            pos = math.end()
+        if pos <= start:
+            pos = _WORD.match(text, start).end()
+        yield text[start:pos]
+
+
 def _expand_paragraph_rows(lines, boxes):
     """Restore source rows when a native paragraph joins several print lines.
 
@@ -218,10 +245,11 @@ def _expand_paragraph_rows(lines, boxes):
                 > max(native[3]-native[1], target[3]-target[1])
                 or min(native[2], target[2]) <= max(native[0], target[0])):
             return None
-        words = re.findall(r'(?<!\\)\$(?!\$)[^$]+?(?<!\\)\$|\\\([^)]*?\\\)|\S+', block.text)
+        words = list(_paragraph_words(block.text))
         if len(words) < count:
             return None
         lengths = [font.text_length(searchable_text(word)+' ', fontsize=1) for word in words]
+        cumulative = list(accumulate(lengths, initial=0))
         widths = [b[2]-b[0] for b in rows]
         total_width, total_length = sum(widths), sum(lengths)
         consumed, end_width = 0, 0
@@ -231,8 +259,13 @@ def _expand_paragraph_rows(lines, boxes):
                 end = len(words)
             else:
                 target_length = total_length * end_width / total_width
-                end = min(range(consumed+1, len(words)-(count-index-1)+1),
-                          key=lambda j: abs(sum(lengths[:j])-target_length))
+                # Widths are positive, so stop at the first minimum and
+                # leave at least one word for each remaining row.
+                end = consumed + 1
+                limit = len(words) - (count - index - 1)
+                while end < limit and (abs(cumulative[end+1] - target_length)
+                                       < abs(cumulative[end] - target_length)):
+                    end += 1
             result.append(replace(block, bbox=row, text=' '.join(words[consumed:end])))
             consumed = end
     return result
