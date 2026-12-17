@@ -7,6 +7,13 @@ from pdf_ocr.core.pdf import PDFHandler
 from pdf_ocr.core.text import TextHandler
 
 
+def test_unclosed_math_preserves_text_and_other_delimiters():
+    prefix = r'\( \[ ' * 10000
+    assert searchable_text(prefix + r'$A \rightarrow B$') == prefix + 'A → B'
+    assert searchable_text(r'\(a\) and \[b\]') == 'a and b'
+    assert searchable_text(r'\( `\)` \(c\)') == r'\( `\)` c'
+
+
 def test_native_math_becomes_searchable_characters():
     assert searchable_text(r'$\text{Project 1-3}$') == 'Project 1-3'
     assert searchable_text(r'$A \rightarrow B$') == 'A → B'
