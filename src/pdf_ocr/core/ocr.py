@@ -21,7 +21,7 @@ from pdf_ocr.inference import (
 )
 from pdf_ocr.utils.image import crop_for_ocr
 from pdf_ocr.utils.latex_text import html_to_text, latex_to_text
-from pdf_ocr.core.profiles import ModelProfile, resolve_profile
+from pdf_ocr.core.profiles import ModelProfile, resolve_profile, strip_end_token
 
 
 PAGE_PROMPT = (
@@ -325,10 +325,11 @@ class OCRProcessor:
         timeout: float,
         max_tokens: int,
     ) -> str:
-        return await self.client.complete(
+        text = await self.client.complete(
             prompt, image_base64, model=self.model,
             timeout=timeout, max_tokens=max_tokens, temperature=self.temperature,
         )
+        return strip_end_token(text, self.profile)
 
 
 def _strip_runaway_repetition(lines: list[str], max_repeat: int = 20) -> list[str]:

@@ -53,6 +53,11 @@ def test_pdf_only_rasterizes_selected_source_pages(source_pdf, rasterized_pages,
 async def test_pipeline_selects_before_rendering_and_reports_selected_total(
     source_pdf, tmp_path, rasterized_pages, mode,
 ):
+    if mode != "grounded":  # blank pages would skip the model
+        with fitz.open(source_pdf) as doc:
+            for page in doc:
+                page.insert_text((20, 60), "Source")
+            doc.saveIncr()
     writer = Mock()
     progress = AsyncMock()
     ocr = SimpleNamespace(perform_ocr=AsyncMock(return_value=["recognized"]))

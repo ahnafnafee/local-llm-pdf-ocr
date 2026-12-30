@@ -36,8 +36,16 @@ from typing import Awaitable, Callable, Optional
 from pdf_ocr.core.geometry import ANGLE_FLATTEN_DEG
 from pdf_ocr.core.grounded import GroundedOCRBackend
 from pdf_ocr.inference import IncompleteCompletionError
+from pdf_ocr.utils.blank import drop_non_text, is_no_text_remark, page_is_blank
 from pdf_ocr.utils.image import crop_for_ocr
 from pdf_ocr.utils.pages import parse_page_range  # re-export for existing callers
+
+
+def _blank_source_loader(pdf_handler, input_path, p_num, dpi, max_image_dim):
+    render = getattr(pdf_handler, "render_page_source", None)
+    if render is None:
+        return None
+    return lambda: render(input_path, p_num, dpi, max_image_dim=max(2048, max_image_dim))
 
 # DP-confidence retry (dense_mode="auto" only): even one skipped visual
 # line can shift every later field in a single column. Column layouts often
@@ -257,6 +265,18 @@ class OCRPipeline:
                     )
                 pages_structured[p_num] = kept
 
+        # Recognizers invent text or commentary for an empty page, so pages
+        # without character-sized marks never reach the model.
+        blank_pages: set[int] = set()
+        for i, p_num in enumerate(page_nums):
+            load_source = (None if p_num in rect_maps else
+                           _blank_source_loader(self.pdf_handler, input_path, p_num, dpi, max_image_dim))
+            if await asyncio.to_thread(page_is_blank, images_dict[p_num], batch_boxes[i],
+                                       load_source=load_source):
+                blank_pages.add(p_num)
+                pages_structured[p_num] = []
+                logging.warning("No text was found on page %d; skipped.", p_num + 1)
+
         # Decide per-box vs full-page OCR per page. Per-box is more
         # accurate on dense content but costs N times the LLM calls.
         # Sparse pages can still be promoted later by the DP-confidence
@@ -304,6 +324,8 @@ class OCRPipeline:
             return p_num, [t for _, t in aligned if t], aligned
 
         async def process_page(p_num: int):
+            if p_num in blank_pages:
+                return p_num, [], []
             if p_num in per_box_pages:
                 # _ocr_per_box manages its own concurrency by acquiring
                 # `semaphore` once per box. Wrapping the call in another
@@ -332,9 +354,12 @@ class OCRPipeline:
                     p_num + 1,
                 )
                 return await process_regions(p_num)
-            if not llm_lines:
-                return p_num, llm_lines, pages_structured[p_num]
             native_blocks = getattr(llm_lines, "grounded_blocks", None)
+            if native_blocks is None and not pages_structured[p_num]:
+                llm_lines = drop_non_text(llm_lines)
+            if not llm_lines:
+                # A native reader already rechecked its detected lines.
+                return p_num, llm_lines, [] if native_blocks is not None else pages_structured[p_num]
             if native_blocks is not None:
                 # Native geometry keeps page context and bypasses length-only
                 # DP guesses. Do not reread its words as isolated line images.
@@ -466,8 +491,13 @@ class OCRPipeline:
         pages_text: dict[int, list[str]] = {}
 
         async def ocr_page(p_num: int):
+            load_source = _blank_source_loader(self.pdf_handler, input_path, p_num, dpi, max_image_dim)
             async with semaphore:
-                return p_num, await self.ocr_processor.perform_ocr(images_dict[p_num])
+                if await asyncio.to_thread(page_is_blank, images_dict[p_num], load_source=load_source):
+                    logging.warning("No text was found on page %d; skipped.", p_num + 1)
+                    return p_num, []
+                lines = await self.ocr_processor.perform_ocr(images_dict[p_num])
+            return p_num, [] if is_no_text_remark(lines) else lines
 
         completed = 0
         await _notify(progress, "ocr", 0, total, f"OCR text-only (0/{total})...")

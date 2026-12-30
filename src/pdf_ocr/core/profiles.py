@@ -77,6 +77,13 @@ def _profiles(user_file: str | None) -> dict[str, tuple[ModelProfile, re.Pattern
     return {**user, **{k: v for k, v in table.items() if k not in user}}
 
 
+def strip_end_token(text: str, profile: ModelProfile) -> str:
+    """Remove the end marker that servers emit when they preserve special tokens."""
+    if profile.grounding_format == "paddle" and text:
+        return text.rstrip().removesuffix("</s>")
+    return text
+
+
 def _active() -> dict[str, tuple[ModelProfile, re.Pattern | None]]:
     return _profiles(os.getenv("LLM_MODEL_PROFILES_FILE") or None)
 
