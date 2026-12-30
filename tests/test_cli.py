@@ -77,7 +77,7 @@ def test_cli_uses_lighton_default_without_configuration(monkeypatch, tmp_path, m
     monkeypatch.delenv("LLM_MODEL")
     source = tmp_path / "input.pdf"
     with fitz.open() as doc:
-        doc.new_page(width=72, height=72)
+        doc.new_page(width=72, height=72).insert_text((10, 40), "Source")
         doc.save(source)
     requests = []
 

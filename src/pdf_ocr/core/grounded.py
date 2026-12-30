@@ -39,7 +39,8 @@ from pdf_ocr.inference import (
     ensure_model_available, resolve_max_image_dim,
 )
 from pdf_ocr.utils.pages import select_pages
-from pdf_ocr.core.profiles import resolve_profile
+from pdf_ocr.core.profiles import resolve_profile, strip_end_token
+from pdf_ocr.utils.blank import PageMarks
 
 
 ProgressCallback = Callable[[str, int, int, str], Awaitable[None]]
@@ -61,6 +62,17 @@ class GroundedResponse:
     # recognized blocks. None preserves the legacy contiguous-page contract.
     page_indices: list[int] | None = None
     page_errors: dict[int, str] = field(default_factory=dict)
+    # Source indices judged to contain no text (blank or picture-only).
+    # They succeed with no blocks instead of failing the document.
+    blank_pages: list[int] = field(default_factory=list)
+
+
+class NoGroundedTextError(ValueError):
+    """A completed response carried no grounded text markers at all."""
+
+
+class _NoTextOnPage(Exception):
+    """Internal: model and detector agree the page carries no text."""
 
 
 class GroundedOCRBackend(Protocol):
@@ -107,7 +119,7 @@ def _parse_lighton_grounding(text: str, page_index: int, *, include_visual=False
         r"!\[([a-z_]+\+?)\]\((\d+(?:\s*,\s*\d+){3})\)", text,
     ))
     if not markers:
-        raise ValueError("LightOnOCR returned no native grounding markers")
+        raise NoGroundedTextError("LightOnOCR returned no native grounding markers")
     if text[:markers[0].start()].strip():
         raise ValueError("Unexpected text before LightOnOCR grounding markers")
     blocks = []
@@ -131,7 +143,12 @@ def _parse_lighton_grounding(text: str, page_index: int, *, include_visual=False
 
 
 def _parse_paddle_spotting(text: str, page_index: int) -> list[GroundedBlock]:
-    """Convert PaddleOCR-VL's eight location tokens into enclosing boxes."""
+    """Convert PaddleOCR-VL's eight location tokens into enclosing boxes.
+
+    An empty reply means no text; text without tokens is a server problem.
+    """
+    if not text.strip():
+        return []
     tokens = list(re.finditer(r"<\|LOC_(\d+)\|>", text))
     if not tokens:
         raise LLMCallError("Paddle spotting returned no location tokens; the server must "
@@ -618,10 +635,25 @@ class PromptedGroundedOCR:
         sem = asyncio.Semaphore(max(1, self.concurrency))
         total_pages = len(page_imgs)
         page_errors: dict[int, str] = {}
+        blank_pages: list[int] = []
 
         async def run_one(page_idx: int) -> tuple[int, list[GroundedBlock]]:
             b64, w, h = page_imgs[page_idx]
             visual_regions = []
+
+            async def page_has_no_text():
+                """Corroborate a completed empty answer without the model."""
+                marks = await asyncio.to_thread(PageMarks, source_imgs[page_idx])
+                if not marks:
+                    return True
+                # Visible marks may be a picture. The detector is loaded only
+                # for this rare conflict and must find no text line in them.
+                try:
+                    boxes = await self._detect_native_boxes(base64.b64decode(b64))
+                except Exception as exc:
+                    logging.warning("Could not check page %d for text lines: %s", page_idx + 1, exc)
+                    return False
+                return not any(marks.supports(box) for box in boxes)
 
             async def recognize(image_b64, width, height, *, depth=0, temperature=None, token_budget=None):
                 if temperature is None:
@@ -653,7 +685,8 @@ class PromptedGroundedOCR:
                     temperature=temperature,
                     **({"schema": _GROUNDING_SCHEMA} if complete_json else {}),
                 )
-                empty_native_region = (depth > 0 and self.grounding_format == "lighton"
+                text = strip_end_token(text, self.profile)
+                empty_native_region = (depth > 0 and self.grounding_format in ("lighton", "paddle")
                                        and not text.strip())
                 if self.grounding_format == "lighton":
                     # A completed empty regional response means no text, just
@@ -674,6 +707,10 @@ class PromptedGroundedOCR:
                         text, page_idx, width, height,
                         coordinate_space=self.coordinate_space, strict=True,
                     )
+                if (not blocks and depth == 0 and self.grounding_format != "lighton"
+                        and (not text.strip() or _is_empty_grounded_json(text))
+                        and await page_has_no_text()):
+                    raise _NoTextOnPage
                 if (not blocks and not (depth and _is_empty_grounded_json(text))
                         and not empty_native_region
                         and not (self._native_regions and self.grounding_format == "lighton" and visuals)):
@@ -770,12 +807,14 @@ class PromptedGroundedOCR:
                 nonlocal source
                 if self._native_regions and min(source.size) >= 128:
                     from pdf_ocr.core.native_regions import (
-                        detect_missing_lines, enhance_faint_ink, recover_regions, repair_targets,
+                        area, detect_missing_lines, enhance_faint_ink, intersection, recover_regions,
+                        repair_targets,
                     )
 
                     boxes = (detected_boxes[page_idx] if detected_boxes is not None else
                              [] if source.getextrema() == ((255, 255),) * 3 else
                              await self._detect_native_boxes(base64.b64decode(b64)))
+                    page_read = True
                     try:
                         # A looping full-page response is already evidence to
                         # change the view. Use the detector's source regions
@@ -783,12 +822,26 @@ class PromptedGroundedOCR:
                         # generation followed by blind overlapping bands.
                         blocks = await recognize(b64, w, h, temperature=self.temperature,
                                                  token_budget=max(2048, len(boxes) * 96))
-                    except (IncompleteCompletionError, ValueError):
+                    except (IncompleteCompletionError, ValueError) as first_error:
+                        if boxes and isinstance(first_error, NoGroundedTextError):
+                            # The model saw no text: drop lines that are only specks.
+                            marks = await asyncio.to_thread(PageMarks, source)
+                            boxes = [box for box in boxes if marks.supports(box)]
                         if not boxes:
-                            blocks = await recognize(b64, w, h,
-                                temperature=self.profile.grounded_retry_temperature,
-                                token_budget=2048)
+                            try:
+                                blocks = await recognize(b64, w, h,
+                                    temperature=self.profile.grounded_retry_temperature,
+                                    token_budget=2048)
+                            except NoGroundedTextError:
+                                # A truncated or malformed first read is not
+                                # evidence of a blank page.
+                                if not isinstance(first_error, NoGroundedTextError):
+                                    raise first_error from None
+                                # Neither read produced a marker and the
+                                # detector found no text lines either.
+                                raise _NoTextOnPage from None
                         else:
+                            page_read = False
                             blocks = []
                             visual_regions.append([0, 0, 1, 1])
 
@@ -817,6 +870,13 @@ class PromptedGroundedOCR:
                         return result
 
                     blocks = await recover_regions(source, blocks, boxes, visual_regions, read_crop)
+                    # Picture-only page: the model marked visuals only. One or
+                    # two detected lines may be picture edges if they lie in
+                    # those visuals and their own rereads also came back empty.
+                    if not blocks and (not boxes or (page_read and len(boxes) < 3 and all(
+                            any(intersection(box, v) >= area(box) * .5 for v in visual_regions)
+                            for box in boxes))):
+                        raise _NoTextOnPage
                 else:
                     blocks = await recognize_region((0, 0, source.width, source.height))
                 if not blocks:
@@ -828,6 +888,10 @@ class PromptedGroundedOCR:
                     # Bound the whole page, including recovery and clients
                     # that do not enforce their own request timeout.
                     return page_idx, await asyncio.wait_for(recognize_page(), self.timeout_s)
+                except _NoTextOnPage:
+                    blank_pages.append(page_idx)
+                    logging.warning("No text was found on page %d; skipped.", page_idx + 1)
+                    return page_idx, []
                 except Exception as e:
                     # Retain successful pages in the response for callers that
                     # inspect partial results; the pipeline rejects empty pages.
@@ -871,6 +935,7 @@ class PromptedGroundedOCR:
             page_sizes=[(w, h) for (_, w, h) in page_imgs.values()],
             page_indices=list(page_imgs),
             page_errors=page_errors,
+            blank_pages=sorted(blank_pages),
         )
 
 

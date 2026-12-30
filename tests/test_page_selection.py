@@ -53,6 +53,11 @@ def test_pdf_only_rasterizes_selected_source_pages(source_pdf, rasterized_pages,
 async def test_pipeline_selects_before_rendering_and_reports_selected_total(
     source_pdf, tmp_path, rasterized_pages, mode,
 ):
+    if mode != "grounded":  # blank pages would skip the model
+        with fitz.open(source_pdf) as doc:
+            for page in doc:
+                page.insert_text((20, 60), "Source")
+            doc.saveIncr()
     writer = Mock()
     progress = AsyncMock()
     ocr = SimpleNamespace(perform_ocr=AsyncMock(return_value=["recognized"]))
@@ -120,7 +125,8 @@ async def test_grounded_missing_selected_page_reports_source_number(
     source_pdf, tmp_path, failed_call, missing_page,
 ):
     responses = ['[{"bbox_2d":[0,0,100,50],"content":"recognized"}]'] * 2
-    responses[failed_call] = "[]"
+    # Unusable prose, not an empty answer: blank pages answering [] are skipped.
+    responses[failed_call] = "Readable text without bounding boxes."
     writer = Mock()
     pipe = OCRPipeline(
         pdf_handler=PDFHandler(), output_writer=writer,
