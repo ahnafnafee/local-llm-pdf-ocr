@@ -291,14 +291,15 @@ def _clamp(v: float) -> float:
 def _page_has_no_ink(image) -> bool:
     """True when almost no pixel departs from the page background.
 
-    Counts pixels more than 40 grey levels from the dominant value, in either
-    direction so light-on-dark pages are not mistaken for blank. The floor is
+    Counts pixels more than 24 grey levels from the dominant value, in either
+    direction so light-on-dark pages are not mistaken for blank. That keeps
+    faint print (grey 220 on white) as ink but not mild scan noise. The floor is
     far below a single short word, so only empty pages qualify; scanned
     blanks with specks or bleed-through still reach the model.
     """
     histogram = image.convert("L").histogram()
     background = max(range(256), key=histogram.__getitem__)
-    ink = sum(count for value, count in enumerate(histogram) if abs(value - background) > 40)
+    ink = sum(count for value, count in enumerate(histogram) if abs(value - background) > 24)
     return ink < max(16, int(image.width * image.height * 0.00002))
 
 
@@ -814,13 +815,17 @@ class PromptedGroundedOCR:
                         # generation followed by blind overlapping bands.
                         blocks = await recognize(b64, w, h, temperature=self.temperature,
                                                  token_budget=max(2048, len(boxes) * 96))
-                    except (IncompleteCompletionError, ValueError):
+                    except (IncompleteCompletionError, ValueError) as first_error:
                         if not boxes:
                             try:
                                 blocks = await recognize(b64, w, h,
                                     temperature=self.profile.grounded_retry_temperature,
                                     token_budget=2048)
                             except NoGroundedTextError:
+                                # A truncated or malformed first read is not
+                                # evidence of a blank page.
+                                if not isinstance(first_error, NoGroundedTextError):
+                                    raise first_error from None
                                 # Neither read produced a marker and the
                                 # detector found no text lines either.
                                 raise _NoTextOnPage from None

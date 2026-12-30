@@ -811,6 +811,50 @@ async def test_json_empty_answer_on_inkless_page_is_skipped(content):
     assert complete.await_count == 1
 
 
+@pytest.mark.parametrize("first", [
+    None,
+    "stray text ![text](100,100,500,150) Hello",
+])
+async def test_native_failed_first_read_is_not_hidden_by_empty_retry(first):
+    from PIL import Image
+    from pdf_ocr.inference import IncompleteCompletionError
+
+    expected = "Unexpected text" if first else "truncated"
+    first = first or IncompleteCompletionError("response truncated")
+    complete = AsyncMock(side_effect=[first, ""])
+    backend = PromptedGroundedOCR(model="lightonai/LightOnOCR-3-4B",
+                                  client=SimpleNamespace(complete=complete))
+    response = await backend.ocr_image(_png_b64(Image.new("RGB", (600, 800), "white")),
+                                       detected_boxes=[])
+    assert not response.blank_pages
+    assert expected in response.page_errors[0]
+    assert complete.await_count == 2
+
+
+async def test_json_empty_answer_on_faint_text_still_fails():
+    from PIL import Image, ImageDraw, ImageFont
+
+    image = Image.new("RGB", (600, 800), "white")
+    ImageDraw.Draw(image).text((60, 80), "Faint but visible text", fill=(220, 220, 220),
+                               font=ImageFont.load_default(20))
+    backend = PromptedGroundedOCR(model="qwen3-vl",
+                                  client=SimpleNamespace(complete=AsyncMock(return_value="[]")))
+    response = await backend.ocr_image(_png_b64(image))
+    assert not response.blank_pages
+    assert "no usable grounded text" in response.page_errors[0]
+
+
+async def test_json_empty_answer_on_noisy_blank_scan_is_skipped():
+    import numpy as np
+    from PIL import Image
+
+    noise = np.random.default_rng(0).normal(245, 4, (800, 600)).clip(0, 255).astype("uint8")
+    backend = PromptedGroundedOCR(model="qwen3-vl",
+                                  client=SimpleNamespace(complete=AsyncMock(return_value="[]")))
+    response = await backend.ocr_image(_png_b64(Image.fromarray(noise).convert("RGB")))
+    assert response.blank_pages == [0] and not response.page_errors
+
+
 async def test_blank_page_does_not_fail_grounded_document(tmp_path):
     source = tmp_path / "book.pdf"
     with fitz.open() as doc:
