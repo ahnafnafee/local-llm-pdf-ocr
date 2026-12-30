@@ -61,6 +61,17 @@ class GroundedResponse:
     # recognized blocks. None preserves the legacy contiguous-page contract.
     page_indices: list[int] | None = None
     page_errors: dict[int, str] = field(default_factory=dict)
+    # Source indices judged to contain no text (blank or picture-only).
+    # They succeed with no blocks instead of failing the document.
+    blank_pages: list[int] = field(default_factory=list)
+
+
+class NoGroundedTextError(ValueError):
+    """A completed response carried no grounded text markers at all."""
+
+
+class _NoTextOnPage(Exception):
+    """Internal: model and detector agree the page carries no text."""
 
 
 class GroundedOCRBackend(Protocol):
@@ -107,7 +118,7 @@ def _parse_lighton_grounding(text: str, page_index: int, *, include_visual=False
         r"!\[([a-z_]+\+?)\]\((\d+(?:\s*,\s*\d+){3})\)", text,
     ))
     if not markers:
-        raise ValueError("LightOnOCR returned no native grounding markers")
+        raise NoGroundedTextError("LightOnOCR returned no native grounding markers")
     if text[:markers[0].start()].strip():
         raise ValueError("Unexpected text before LightOnOCR grounding markers")
     blocks = []
@@ -275,6 +286,20 @@ def parse_glm_layout_details(payload_or_json: Any, page_index: int = 0) -> Groun
 
 def _clamp(v: float) -> float:
     return max(0.0, min(1.0, v))
+
+
+def _page_has_no_ink(image) -> bool:
+    """True when almost no pixel departs from the page background.
+
+    Counts pixels more than 40 grey levels from the dominant value, in either
+    direction so light-on-dark pages are not mistaken for blank. The floor is
+    far below a single short word, so only empty pages qualify; scanned
+    blanks with specks or bleed-through still reach the model.
+    """
+    histogram = image.convert("L").histogram()
+    background = max(range(256), key=histogram.__getitem__)
+    ink = sum(count for value, count in enumerate(histogram) if abs(value - background) > 40)
+    return ink < max(16, int(image.width * image.height * 0.00002))
 
 
 def _text_ink_coverage(image, blocks: list[GroundedBlock]) -> float | None:
@@ -618,6 +643,7 @@ class PromptedGroundedOCR:
         sem = asyncio.Semaphore(max(1, self.concurrency))
         total_pages = len(page_imgs)
         page_errors: dict[int, str] = {}
+        blank_pages: list[int] = []
 
         async def run_one(page_idx: int) -> tuple[int, list[GroundedBlock]]:
             b64, w, h = page_imgs[page_idx]
@@ -674,6 +700,11 @@ class PromptedGroundedOCR:
                         text, page_idx, width, height,
                         coordinate_space=self.coordinate_space, strict=True,
                     )
+                if (not blocks and depth == 0 and self.grounding_format == "json"
+                        and (not text.strip() or _is_empty_grounded_json(text))
+                        and _page_has_no_ink(source_imgs[page_idx])):
+                    # A completed empty answer for a page without ink.
+                    raise _NoTextOnPage
                 if (not blocks and not (depth and _is_empty_grounded_json(text))
                         and not empty_native_region
                         and not (self._native_regions and self.grounding_format == "lighton" and visuals)):
@@ -785,9 +816,14 @@ class PromptedGroundedOCR:
                                                  token_budget=max(2048, len(boxes) * 96))
                     except (IncompleteCompletionError, ValueError):
                         if not boxes:
-                            blocks = await recognize(b64, w, h,
-                                temperature=self.profile.grounded_retry_temperature,
-                                token_budget=2048)
+                            try:
+                                blocks = await recognize(b64, w, h,
+                                    temperature=self.profile.grounded_retry_temperature,
+                                    token_budget=2048)
+                            except NoGroundedTextError:
+                                # Neither read produced a marker and the
+                                # detector found no text lines either.
+                                raise _NoTextOnPage from None
                         else:
                             blocks = []
                             visual_regions.append([0, 0, 1, 1])
@@ -817,6 +853,9 @@ class PromptedGroundedOCR:
                         return result
 
                     blocks = await recover_regions(source, blocks, boxes, visual_regions, read_crop)
+                    if not blocks and not boxes:
+                        # Picture-only page: visuals but no detected lines.
+                        raise _NoTextOnPage
                 else:
                     blocks = await recognize_region((0, 0, source.width, source.height))
                 if not blocks:
@@ -828,6 +867,10 @@ class PromptedGroundedOCR:
                     # Bound the whole page, including recovery and clients
                     # that do not enforce their own request timeout.
                     return page_idx, await asyncio.wait_for(recognize_page(), self.timeout_s)
+                except _NoTextOnPage:
+                    blank_pages.append(page_idx)
+                    logging.warning("No text was found on page %d; skipped.", page_idx + 1)
+                    return page_idx, []
                 except Exception as e:
                     # Retain successful pages in the response for callers that
                     # inspect partial results; the pipeline rejects empty pages.
@@ -871,6 +914,7 @@ class PromptedGroundedOCR:
             page_sizes=[(w, h) for (_, w, h) in page_imgs.values()],
             page_indices=list(page_imgs),
             page_errors=page_errors,
+            blank_pages=sorted(blank_pages),
         )
 
 

@@ -532,9 +532,12 @@ class OCRPipeline:
             response.page_indices if response.page_indices is not None
             else range(len(response.page_sizes))
         )
-        missing = [p for p in expected_pages if not pages_data.get(p)]
+        # Pages the backend judged text-free (blank, picture-only) are not
+        # failures; the writers keep them as image-only pages.
+        blank = set(getattr(response, "blank_pages", None) or ())
+        missing = [p for p in expected_pages if not pages_data.get(p) and p not in blank]
         empty_pages = [str(p + 1) for p in missing]
-        if not pages_data or empty_pages:
+        if empty_pages or not (pages_data or blank):
             location = f"page(s) {', '.join(empty_pages)}" if empty_pages else "the document"
             errors = getattr(response, "page_errors", {})
             details = "; ".join(f"page {p + 1}: {errors[p]}" for p in missing if p in errors)

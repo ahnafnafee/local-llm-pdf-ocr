@@ -241,6 +241,8 @@ class OCRProcessor:
         )
         response = await backend.ocr_image(image_base64, detected_boxes=detected_boxes,
                                           source_loader=source_loader)
+        if response.blank_pages and not response.page_errors:
+            return OCRLines([], grounded_blocks=[])
         if response.page_errors or not response.blocks:
             raise LLMCallError("Native page OCR failed: " + "; ".join(response.page_errors.values()))
         return OCRLines([block.text for block in response.blocks],

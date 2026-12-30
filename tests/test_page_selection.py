@@ -120,7 +120,8 @@ async def test_grounded_missing_selected_page_reports_source_number(
     source_pdf, tmp_path, failed_call, missing_page,
 ):
     responses = ['[{"bbox_2d":[0,0,100,50],"content":"recognized"}]'] * 2
-    responses[failed_call] = "[]"
+    # Unusable prose, not an empty answer: blank pages answering [] are skipped.
+    responses[failed_call] = "Readable text without bounding boxes."
     writer = Mock()
     pipe = OCRPipeline(
         pdf_handler=PDFHandler(), output_writer=writer,
